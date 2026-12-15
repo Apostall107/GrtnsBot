@@ -19,6 +19,7 @@ public sealed class LfgTemplate
     /// <summary>Свои классы слотов (любой из; пусто — как у сбора).</summary>
     public List<List<ulong>> SlotClasses { get; set; } = [];
     public int? MinGs { get; set; }
+    public bool LimitByCp { get; set; }
     /// <summary>Проект (игра). null — во всех проектах.</summary>
     public string? ProjectKey { get; set; }
 }

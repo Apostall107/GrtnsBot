@@ -32,6 +32,7 @@ public sealed class RecurringLfg
     /// <summary>Свои классы слотов (любой из; пусто — как у сбора).</summary>
     public List<List<ulong>> SlotClasses { get; set; } = [];
     public int? MinGs { get; set; }
+    public bool LimitByCp { get; set; }
     /// <summary>Проект (игра) сборов.</summary>
     public string? ProjectKey { get; set; }
     /// <summary>Заметка организатора к сбору (необязательная).</summary>
@@ -181,7 +182,7 @@ public sealed class RecurringLfgService(
             var (group, _, _) = await publisher.PublishAsync(new LfgPublishRequest(
                 item.GuildId, item.ChannelId, item.OwnerId, item.ActivityName, item.PingRoleId,
                 item.Slots, start, item.NotifyByDm, item.SeatOwner, item.RequiredRoleIds, item.MinGs, item.ProjectKey,
-                SlotRequirements: item.SlotRequirements, Note: item.Note, SlotClasses: item.SlotClasses));
+                SlotRequirements: item.SlotRequirements, Note: item.Note, SlotClasses: item.SlotClasses, LimitByCp: item.LimitByCp));
             store.Update(item.Id, r =>
             {
                 r.LastStart = start;

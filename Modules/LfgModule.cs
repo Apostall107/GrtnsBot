@@ -86,15 +86,15 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
     private Screen SizeScreen(LfgDraft d) => LfgRenderer.SizeStep(d, templates.Get(d.GuildId)
         .Where(t => t.ProjectKey is null || d.ProjectKey is null || t.ProjectKey == d.ProjectKey)
         .Where(t => d.OwnerCharacter is null ||
-                    (t.ActivityKey is not { } k || activities.Find(d.GuildId, k) is not { } a || ActivityStore.GsFits(a, d.OwnerGs)) &&
-                    (t.MinGs is not { } min || d.OwnerGs >= min))
+                    (t.ActivityKey is not { } k || activities.Find(d.GuildId, k) is not { } a || ActivityStore.GsFits(a, d.OwnerGs, d.OwnerCp)) &&
+                    (t.MinGs is not { } min || (t.LimitByCp ? d.OwnerCp : d.OwnerGs) >= min))
         .ToList());
 
     /// <summary>Активности проекта; если выбран персонаж — только те, на которые он проходит по GS.</summary>
     private Screen ActivityScreen(LfgDraft d)
     {
         var all = activities.ForProject(d.GuildId, d.ProjectKey);
-        var fit = d.OwnerCharacter is null ? all : all.Where(a => ActivityStore.GsFits(a, d.OwnerGs)).ToList();
+        var fit = d.OwnerCharacter is null ? all : all.Where(a => ActivityStore.GsFits(a, d.OwnerGs, d.OwnerCp)).ToList();
         // Only activities whose role I have (or without a role); "All activities" shows the rest. Nothing of mine — all of them.
         var member = Context.Guild.GetUser(d.OwnerId);
         var mine = fit.Where(a => a.RoleId == 0 || member?.Roles.Any(r => r.Id == a.RoleId) == true).ToList();
@@ -116,6 +116,7 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
         var pick = profile.PickerFor(d.GuildId, d.OwnerId, d.ProjectKey).FirstOrDefault(c => c.Name == values[0]);
         d.OwnerCharacter = pick?.Name;
         d.OwnerGs = pick?.Gs;
+        d.OwnerCp = pick?.Cp;
         await ShowAsync(SizeScreen(d));
     }
 
@@ -205,6 +206,7 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
         d.RequiredRoleIds = t.RequiredRoleIds.ToList();
         SlotRequirement.Apply(d.Slots, t.SlotRequirements, t.SlotClasses);
         d.MinGs = t.MinGs ?? activity?.MinGs;
+        d.LimitByCp = t.MinGs is not null ? t.LimitByCp : activity?.LimitByCp == true;
         await ShowAsync(TimeScreen(d));
     }
 
@@ -236,6 +238,7 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
         d.PingRoleId = activity.RoleId;
         // Мин. GS активности — требование сбора (меньший GS — в резерв)
         d.MinGs = activity.MinGs;
+        d.LimitByCp = activity.LimitByCp;
         await ShowAsync(LfgRenderer.SlotStep(d));
     }
 
@@ -434,7 +437,7 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
         var (group, jumpUrl, dmsStarted) = await publisher.PublishAsync(new LfgPublishRequest(
             d.GuildId, d.ChannelId, d.OwnerId, d.ActivityName ?? "Activity", d.PingRoleId,
             d.Slots.Select(x => x.Role).ToList(), startsAt, d.NotifyByDm, true, d.RequiredRoleIds, d.MinGs,
-            d.ProjectKey, null, d.CreateVoice, SlotRequirement.Of(d.Slots), d.Note, SlotRequirement.ClassesOf(d.Slots), d.OwnerCharacter));
+            d.ProjectKey, null, d.CreateVoice, SlotRequirement.Of(d.Slots), d.Note, SlotRequirement.ClassesOf(d.Slots), d.OwnerCharacter, d.LimitByCp));
         audit.FromDiscord(d.GuildId, Context.User, "lfg", "Created LFG group",
             $"{group.ActivityName} · {group.Slots.Count} slots · {(startsAt is { } at ? at.ToString("u") : "no time")}");
 

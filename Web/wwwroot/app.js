@@ -615,6 +615,9 @@ function armoryLink(a, label = "Armory") {
     title: `Official profile on aion2.plaync.com${a.server ? ` · ${a.server}` : ""}` }, icon("external-link", 12), label);
 }
 
+/** "GS 3000+" / "CP 90,000+" — the kind of a minimum limit. */
+const limLabel = (n, byCp) => `${byCp ? "CP" : "GS"} ${byCp ? fmtCp(n) : n}+`;
+const limKindSelect = byCp => h("select", { "aria-label": "Limit by", style: "width:80px" }, h("option", { value: "gs" }, "GS"), h("option", { value: "cp", selected: !!byCp }, "CP"));
 /** Combat power like on the official site: 149159 → 149.2K. */
 function fmtCp(v) {
   if (v == null) return "";
@@ -4170,26 +4173,27 @@ async function pageLfg(main) {
     return el;
   };
   actCard.append(actList.length ? h("div", { class: "table-wrap" }, h("table", { class: "table act-table" },
-    h("thead", {}, h("tr", {}, h("th", {}, "Activity"), h("th", {}, "Ping role"), h("th", { title: "Characters with a lower GS don't see the activity when creating a group" }, "Min GS"), projects.length ? h("th", {}, "Project") : null, h("th", {}))),
+    h("thead", {}, h("tr", {}, h("th", {}, "Activity"), h("th", {}, "Ping role"), h("th", { title: "Characters below the limit (GS or CP) don't see the activity when creating a group" }, "Min GS / CP"), projects.length ? h("th", {}, "Project") : null, h("th", {}))),
     h("tbody", {}, actList.map(a => {
       const edit = h("button", { class: "btn secondary icon-only sm", title: "Edit", "aria-label": "Edit", onclick: () => activityDialog(a) }, icon("pencil", 15));
       const rm = h("button", { class: "btn ghost icon-only sm danger-text", title: "Remove", "aria-label": "Remove" }, icon("trash-2", 15));
       rm.addEventListener("click", () => removeWithUndo(rm.closest("tr"), `${a.name} removed.`,
         () => gApi("DELETE", `/lfg/activities/${encodeURIComponent(a.key)}`), refresh));
       return h("tr", {}, h("td", {}, a.name, mode === "project" && !a.projectKey ? h("div", {}, shared.cloneNode(true)) : null),
-        h("td", {}, roleChip(a.role)), h("td", {}, a.minGs != null ? h("span", { class: "chip" }, `GS ${a.minGs}+`) : h("span", { class: "muted" }, "—")),
+        h("td", {}, roleChip(a.role)), h("td", {}, a.minGs != null ? h("span", { class: "chip" }, limLabel(a.minGs, a.limitByCp)) : h("span", { class: "muted" }, "—")),
         projects.length ? h("td", {}, moveSel(a)) : null, h("td", { class: "actions" }, edit, " ", rm));
     })))) : empty("No activities yet."));
   const nameIn = h("input", { placeholder: "Activity name, e.g. Fire Temple", maxlength: "100" });
   const roleIn = roleSelect("Role to ping…");
-  const minGsIn = h("input", { type: "number", min: "0", max: "99999", placeholder: "min GS", style: "width:110px", title: "Optional: characters with a lower GS don't see the activity" });
+  const minGsIn = h("input", { type: "number", min: "0", max: "99999", placeholder: "min value", style: "width:110px", title: "Optional: characters below the limit don't see the activity" });
+  const limKindIn = limKindSelect(false);
   const addBtn = h("button", { class: "btn" }, "➕ Add");
   addBtn.addEventListener("click", async () => {
-    const ok = await act(addBtn, () => gApi("POST", "/lfg/activities", { name: nameIn.value, roleId: roleIn.value, projectKey: P, minGs: minGsIn.value === "" ? null : Number(minGsIn.value) }),
+    const ok = await act(addBtn, () => gApi("POST", "/lfg/activities", { name: nameIn.value, roleId: roleIn.value, projectKey: P, minGs: minGsIn.value === "" ? null : Number(minGsIn.value), limitByCp: limKindIn.value === "cp" }),
       mode === "project" ? `Activity added to ${project.name}.` : "Activity added.");
     if (ok !== undefined) refresh();
   });
-  actCard.append(h("div", { class: "row", style: "margin-top:12px" }, h("div", { class: "grow" }, nameIn), roleIn, minGsIn, addBtn));
+  actCard.append(h("div", { class: "row", style: "margin-top:12px" }, h("div", { class: "grow" }, nameIn), roleIn, limKindIn, minGsIn, addBtn));
 
   // --- LFG panel of the project (posted panels are linked to it right away)
   const panelCard = () => {
@@ -4363,16 +4367,17 @@ function activityDialog(a) {
   const role = roleSelect("Role to ping…");
   role.value = a.role.id;
   const minGs = h("input", { type: "number", min: "0", max: "99999", placeholder: "none", value: a.minGs ?? "", style: "width:120px" });
+  const limKind = limKindSelect(a.limitByCp);
   const save = h("button", { class: "btn" }, "💾 Save");
   save.addEventListener("click", async () => {
-    if (await act(save, () => gApi("PUT", `/lfg/activities/${encodeURIComponent(a.key)}`, { name: name.value, roleId: role.value, minGs: minGs.value === "" ? null : Number(minGs.value) }),
+    if (await act(save, () => gApi("PUT", `/lfg/activities/${encodeURIComponent(a.key)}`, { name: name.value, roleId: role.value, minGs: minGs.value === "" ? null : Number(minGs.value), limitByCp: limKind.value === "cp" }),
       "Activity saved.") !== undefined) { d.close(); refresh(); }
   });
   d.replaceChildren(h("h2", {}, `Edit activity: ${a.name}`),
     h("div", { class: "field" }, h("label", {}, "Name"), name),
     h("div", { class: "field" }, h("label", {}, "Role to ping"), role),
-    h("div", { class: "field" }, h("label", {}, "Minimum GS (optional)"), minGs,
-      h("span", { class: "muted small" }, "When creating a group, the organizer picks a character first: with a lower GS the activity isn't shown. The group gets this GS requirement.")),
+    h("div", { class: "field" }, h("label", {}, "Minimum GS or CP (optional)"), h("div", { class: "row" }, limKind, minGs),
+      h("span", { class: "muted small" }, "When creating a group, the organizer picks a character first: below the limit the activity isn't shown. The group gets this requirement. CP is the combat power from the official armory (the character must be linked).")),
     h("p", { class: "muted small" }, "Groups that are already posted keep the old name."),
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), save));
   d.showModal();
@@ -4425,8 +4430,9 @@ function lfgForm(acts, opts) {
   const charSel = opts.characters ? h("select", { "aria-label": "Your character" }) : null;
   const charHint = h("span", { class: "muted small" });
   const myChars = () => (opts.characters && opts.characters[currentProject() || ""]) || [];
-  const ownerGs = () => { const c = myChars().find(x => x.name === (charSel && charSel.value)); return c ? c.gs : null; };
-  const gsFits = a => !charSel || !charSel.value || a.minGs == null || (ownerGs() ?? -1) >= a.minGs;
+  const ownerCharObj = () => myChars().find(x => x.name === (charSel && charSel.value));
+  const ownerVal = byCp => { const c = ownerCharObj(); return c ? (byCp ? c.cp : c.gs) : null; };
+  const gsFits = a => !charSel || !charSel.value || a.minGs == null || (ownerVal(a.limitByCp) ?? -1) >= a.minGs;
   const fillChars = () => {
     if (!charSel) return;
     const keep = charSel.value;
@@ -4447,12 +4453,12 @@ function lfgForm(acts, opts) {
     const ok = allActs || !mine.length ? fit : mine;
     const more = fit.length - ok.length;
     activity.replaceChildren(h("option", { value: "" }, "✏️ Custom activity (no ping)"),
-      ...ok.map(a => h("option", { value: a.key }, `${a.name}${a.minGs != null ? ` · GS ${a.minGs}+` : ""}  ·  @${a.role.name}`)),
+      ...ok.map(a => h("option", { value: a.key }, `${a.name}${a.minGs != null ? ` · ${limLabel(a.minGs, a.limitByCp)}` : ""}  ·  @${a.role.name}`)),
       more ? h("option", { value: "__all" }, `📋 All activities (+${more} for roles you don't have)`) : null);
     if ([...activity.options].some(o => o.value === keep)) activity.value = keep;
     else if (keep && ok.length) activity.value = ok[0].key; // the chosen activity is hidden now — take the first that fits
     const hidden = ofProject.length - ok.length;
-    charHint.textContent = hidden ? `${hidden} activit${hidden === 1 ? "y is" : "ies are"} hidden — this character's GS is too low.` : "";
+    charHint.textContent = hidden ? `${hidden} activit${hidden === 1 ? "y is" : "ies are"} hidden — this character's GS / CP is too low.` : "";
   };
   fillChars();
   // "All activities": show the rest and keep the list open on them (runs before the other change handlers)
@@ -4483,10 +4489,10 @@ function lfgForm(acts, opts) {
   // The activity's min GS becomes the group's GS requirement (can still be changed); cleared again when the activity has none
   let autoGs = null;
   const applyActGs = () => {
-    if (typeof minGs === "undefined") return;
+    if (typeof minGs === "undefined" || typeof limKind === "undefined") return;
     const a = acts.find(x => x.key === activity.value);
-    if (a && a.minGs != null) { minGs.value = a.minGs; autoGs = a.minGs; }
-    else if (autoGs != null && Number(minGs.value) === autoGs) { minGs.value = ""; autoGs = null; }
+    if (a && a.minGs != null) { minGs.value = a.minGs; autoGs = a.minGs; limKind.value = a.limitByCp ? "cp" : "gs"; }
+    else if (autoGs != null && Number(minGs.value) === autoGs) { minGs.value = ""; autoGs = null; limKind.value = "gs"; }
   };
   activity.addEventListener("change", applyActGs);
   if (charSel) charSel.addEventListener("change", () => { fillActivities(currentProject()); syncCustom(); applyActGs(); if (typeof drawSlots === "function") drawSlots(); });
@@ -4610,6 +4616,7 @@ function lfgForm(acts, opts) {
   drawSlots();
   const reqBox = h("div", {}, req.el);
   const minGs = h("input", { type: "number", min: "0", max: "99999", placeholder: "none", value: v.minGs ?? "", style: "width:110px" });
+  const limKind = limKindSelect(v.limitByCp);
   if (v.minGs == null) applyActGs();
 
   // Templates: prefill activity, slots and requirements
@@ -4634,6 +4641,7 @@ function lfgForm(acts, opts) {
     reqBox.replaceChildren(req.el);
     drawSlots();
     minGs.value = t.minGs ?? "";
+    limKind.value = t.limitByCp ? "cp" : "gs";
   });
 
   const dm = h("input", { type: "checkbox", checked: v.notifyByDm ?? true });
@@ -4652,8 +4660,8 @@ function lfgForm(acts, opts) {
     h("div", { class: "grid2" },
       h("div", { class: "field" }, h("label", {}, "Required class (any of)"), reqBox,
         h("span", { class: "muted small" }, "Only this project's classes (LFG → Classes). Checked by the class of the character the player signs up with. Under each slot you can set its own classes, e.g. Templar or Gladiator for a tank slot.")),
-      h("div", { class: "field" }, h("label", {}, "Minimum GS"), minGs,
-        h("span", { class: "muted small" }, "Players without the class / GS go to the reserve; the organizer can still move them in.")))
+      h("div", { class: "field" }, h("label", {}, "Minimum GS or CP"), h("div", { class: "row" }, limKind, minGs),
+        h("span", { class: "muted small" }, "Players without the class / GS (or CP) go to the reserve; the organizer can still move them in.")))
   ];
 
   let extra;
@@ -4718,6 +4726,7 @@ function lfgForm(acts, opts) {
       slots: slots.slice(), notifyByDm: dm.checked, seatOwner: seat.checked,
       requiredRoleIds: req.value(), slotRequirements: slotReqs.slice(),
       minGs: minGs.value === "" ? null : Number(minGs.value),
+      limitByCp: limKind.value === "cp",
       projectKey: currentProject(), createVoice: voice.checked,
       mirrorChannelIds: mirrorIds.slice(), note: tplMode ? undefined : (noteIn.value.trim() || null),
       ownerCharacter: charSel && charSel.value ? charSel.value : undefined, ...extra()
@@ -5105,7 +5114,7 @@ function renderTemplates(card, acts, templates, projectKey = null, mode = "all")
           h("td", {}, h("b", {}, t.name), mode === "project" && !t.projectKey ? h("span", { class: "badge wait", style: "margin-left:6px" }, "🌐 all projects") : null,
             h("div", { class: "muted small" }, act ? act.name : (t.customActivity || "custom"))),
           h("td", { class: "small" }, t.slots.map(x => (SLOT_ROLES.find(r => r[0] === x) || [x, x])[1]).join(" · ")),
-          h("td", { class: "small" }, t.requiredRoles.map(r => roleChip(r)), t.minGs ? h("span", { class: "chip" }, `GS ${t.minGs}+`) : null),
+          h("td", { class: "small" }, t.requiredRoles.map(r => roleChip(r)), t.minGs ? h("span", { class: "chip" }, limLabel(t.minGs, t.limitByCp)) : null),
           h("td", { class: "actions" }, edit, " ", rm));
       })))) : empty("No templates yet."));
 }
@@ -5118,7 +5127,7 @@ function templateDialog(acts, t, projectKey = null) {
     const v = form.value();
     const res = await act(save, () => gApi("PUT", `/lfg/templates/${t ? t.key : "new"}`, {
       name: v.name, activityKey: v.activityKey, customActivity: v.customActivity, slots: v.slots,
-      requiredRoleIds: v.requiredRoleIds, minGs: v.minGs, projectKey
+      requiredRoleIds: v.requiredRoleIds, minGs: v.minGs, limitByCp: v.limitByCp, projectKey
     }), "Template saved.");
     if (res !== undefined) { d.close(); refresh(); }
   });
@@ -5310,7 +5319,7 @@ function slotReqMark(s) {
 
 function requirementsLine(req) {
   if (!req) return null;
-  return h("div", { class: "muted small" }, "📋 Requires: ", req.roles.map(r => roleChip(r)), req.minGs ? h("span", { class: "chip" }, `GS ${req.minGs}+`) : null);
+  return h("div", { class: "muted small" }, "📋 Requires: ", req.roles.map(r => roleChip(r)), req.minGs ? h("span", { class: "chip" }, limLabel(req.minGs, req.limitByCp)) : null);
 }
 
 /** Class of a character: the role's emoji, otherwise a small role chip. */
@@ -5439,7 +5448,7 @@ function groupCard(g) {
       g.channel ? h("div", { class: "meta-item" }, icon("hash", 14), g.channel) : null,
       h("div", { class: "meta-item" }, icon("trash-2", 14), `auto-delete ${fmtRelative(g.expiresAt)}`),
       g.requirements ? h("div", { class: "meta-item" }, icon("shield", 14), g.requirements.roles.map(r => roleChip(r)),
-        g.requirements.minGs ? h("span", { class: "chip" }, `GS ${g.requirements.minGs}+`) : null) : null),
+        g.requirements.minGs ? h("span", { class: "chip" }, limLabel(g.requirements.minGs, g.requirements.limitByCp)) : null) : null),
     groupNoteLine(g),
     g.started ? attendanceBar(g, `/lfg/groups/${gid}/attendance`) : null,
     h("div", { class: "roster" }, g.slots.map((s, i) => s.member
@@ -8599,7 +8608,7 @@ function playCard(g) {
     : g.me ? h("span", { class: `badge ${g.me.status === "group" ? "ok" : "wait"}` }, icon(g.me.status === "group" ? "user-check" : "clock", 12), g.me.status === "group" ? "You're in" : "Reserve")
     : null;
   const req = g.requirements ? h("div", { class: "meta-item" }, icon("shield", 14),
-    g.requirements.roles.map(r => roleChip(r)), g.requirements.minGs ? h("span", { class: "chip" }, `GS ${g.requirements.minGs}+`) : null) : null;
+    g.requirements.roles.map(r => roleChip(r)), g.requirements.minGs ? h("span", { class: "chip" }, limLabel(g.requirements.minGs, g.requirements.limitByCp)) : null) : null;
 
   return rosterDnd(org, `/me/groups/${gid}/roster`, g, h("div", { class: `card group-card${full ? " is-full" : ""}`, style: "margin:0", "data-gid": g.id, "data-kind": "play" },
     h("div", { class: "group-head" },

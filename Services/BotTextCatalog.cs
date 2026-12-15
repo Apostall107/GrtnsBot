@@ -134,6 +134,7 @@ public static class BotTextCatalog
         T("lfg.sign.joined", "Signed up", "✅ Signed up for **{activity}**: {role} — **{name}**", "{activity}, {role}, {name}", 1500);
         T("lfg.sign.reserveFull", "Reserve: no free slot", "🕓 No free slot for {role} — you are on the **reserve** list (#{position}) for **{activity}** as **{name}**. The organizer can move you into the group; you'll get a DM if that happens.", "{role}, {position}, {activity}, {name}", 1500);
         T("lfg.sign.reserveRequirements", "Reserve: requirements not met", "🕓 This group requires {requirements} — you are on the **reserve** list (#{position}) for **{activity}** as **{name}**. The organizer can still move you into the group.", "{requirements}, {position}, {activity}, {name}", 1500);
+        T("lfg.sign.cpRequirement", "Requirement: CP", "CP {cp}+ (link the character to the official armory)", "{cp}", 200);
         T("lfg.sign.gsRequirement", "Requirement: GS", "GS {gs}+ (set it with `/character gs`)", "{gs}", 200);
         T("lfg.sign.projectRole", "Project role required", "This group is for **{project}** — you need {roles} to sign up.", "{project}, {roles}", 1000);
         T("lfg.sign.profileHint", "Hint under the signup reply (- = hide)", "-# This character has no class or GS yet — fill them in below (the class icon is shown next to your name). Later you can change them on the site, in My characters.", null, 400, optional: true);

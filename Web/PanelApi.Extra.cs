@@ -47,7 +47,7 @@ public static partial class PanelApi
                 var (group, jumpUrl, dms) = await publisher.PublishAsync(new LfgPublishRequest(
                     guildId, channelId, ownerId, name!, pingRole, slots!, startsAt, body.NotifyByDm, body.SeatOwner,
                     required, body.MinGs is > 0 ? body.MinGs : null,
-                    SlotRequirements: slotReq.Codes, Note: LfgNote.Clean(body.Note), SlotClasses: slotReq.Classes));
+                    SlotRequirements: slotReq.Codes, Note: LfgNote.Clean(body.Note), SlotClasses: slotReq.Classes, LimitByCp: body.LimitByCp));
                 return Results.Ok(new { id = group.Id, jumpUrl, dmsStarted = dms });
             }
             catch (Exception ex) when (ex is InvalidOperationException or Discord.Net.HttpException)
@@ -324,7 +324,7 @@ public static partial class PanelApi
                 slots.Add(r);
             }
             if (slots.Count is < LfgRenderer.MinSize or > LfgRenderer.MaxSize) return Error($"A group has {LfgRenderer.MinSize}–{LfgRenderer.MaxSize} slots.");
-            if (body.MinGs is < 0 or > 99999) return Error("Minimum GS: 0–99999.");
+            if (body.MinGs is < 0 or > 99999) return Error("Minimum: 0–99999.");
 
             var required = Requirements(guild, body.RequiredRoleIds) ?? [];
             var slotReq = SlotRequirement.Parse(body.SlotRequirements, slots.Count, GuildRoleIds(guild));
@@ -339,6 +339,7 @@ public static partial class PanelApi
                 SlotRequirements = slotReq.Codes,
                 SlotClasses = slotReq.Classes,
                 MinGs = body.MinGs is > 0 ? body.MinGs : null,
+                LimitByCp = body.MinGs is > 0 && body.LimitByCp,
                 ProjectKey = projectKey
             });
             return error is null ? Results.Ok() : Error(error);
@@ -455,6 +456,7 @@ public static partial class PanelApi
                     requiredRoles = r.RequiredRoleIds.Select(id => Role(guild, id)),
                     slotRequirements = SlotRequirement.ToDto(r.SlotRequirements, r.SlotClasses, r.Slots.Count),
                     minGs = r.MinGs,
+                    limitByCp = r.LimitByCp,
                     note = r.Note,
                     enabled = r.Enabled,
                     nextStart = next?.ToUnixTimeMilliseconds(),
@@ -505,6 +507,7 @@ public static partial class PanelApi
                 r.RequiredRoleIds = draft.RequiredRoleIds;
                 r.SlotRequirements = draft.SlotRequirements;
                 r.MinGs = draft.MinGs;
+                r.LimitByCp = draft.LimitByCp;
                 r.Note = draft.Note;
                 r.Enabled = draft.Enabled;
                 if (timeChanged && r.LastStart > DateTimeOffset.UtcNow) r.LastStart = null;
@@ -680,6 +683,7 @@ public static partial class PanelApi
             requiredRoles = t.RequiredRoleIds.Select(id => Role(guild, id)),
             slotRequirements = SlotRequirement.ToDto(t.SlotRequirements, t.SlotClasses, t.Slots.Count),
             minGs = t.MinGs,
+            limitByCp = t.LimitByCp,
             projectKey = t.ProjectKey
         }).ToList();
 
@@ -835,8 +839,9 @@ public static partial class PanelApi
         var slotReq = SlotRequirement.Parse(body.SlotRequirements, item.Slots.Count, GuildRoleIds(guild));
         item.SlotRequirements = slotReq.Codes;
         item.SlotClasses = slotReq.Classes;
-        if (body.MinGs is < 0 or > 99999) return "Minimum GS: 0–99999.";
+        if (body.MinGs is < 0 or > 99999) return "Minimum: 0–99999.";
         item.MinGs = body.MinGs is > 0 ? body.MinGs : null;
+        item.LimitByCp = item.MinGs is not null && body.LimitByCp;
         item.Note = LfgNote.Clean(body.Note);
         item.Enabled = body.Enabled;
         item.OwnerId = ownerId;
@@ -1148,13 +1153,13 @@ public static partial class PanelApi
 public sealed record LfgCreateBody(string? ChannelId, string? ActivityKey, string? CustomName, List<string>? Slots,
     string? Date, string? Time, bool NotifyByDm = true, bool SeatOwner = true, List<string>? RequiredRoleIds = null, int? MinGs = null,
     string? ProjectKey = null, List<string>? MirrorChannelIds = null, bool CreateVoice = false, List<string?>? SlotRequirements = null,
-    string? Note = null, string? OwnerCharacter = null);
+    string? Note = null, string? OwnerCharacter = null, bool LimitByCp = false);
 public sealed record RosterBody(string? Action, string? UserId, string? Character, int? Slot = null);
 public sealed record SlotRoleBody(int Index, string? Role, bool? Locked = null);
 public sealed record RecurringBody(string? ChannelId, string? ActivityKey, string? CustomName, List<string>? Slots,
     List<int>? Days, string? Time, int PostHoursBefore = 24, bool NotifyByDm = true, bool SeatOwner = true, bool Enabled = true,
     string? OwnerId = null, List<string>? RequiredRoleIds = null, int? MinGs = null, string? ProjectKey = null,
-    List<string?>? SlotRequirements = null, string? Note = null);
+    List<string?>? SlotRequirements = null, string? Note = null, bool LimitByCp = false);
 public sealed record LfgProjectBody(string? Name, List<string>? RoleIds, bool IsDefault = false);
 public sealed record LfgPanelProjectBody(string? ProjectKey);
 public sealed record ClassIconBody(string? RoleId, string? Icon, List<string>? Slots = null);
@@ -1162,7 +1167,7 @@ public sealed record ClassIconsBody(List<ClassIconBody>? Classes);
 public sealed record ClassRoleIconsBody(List<string>? RoleIds);
 public sealed record EmojiDto(string Name, string Code, string Url, bool App);
 public sealed record TemplateBody(string? Name, string? ActivityKey, string? CustomActivity, List<string>? Slots,
-    List<string>? RequiredRoleIds, int? MinGs, string? ProjectKey = null, List<string?>? SlotRequirements = null);
+    List<string>? RequiredRoleIds, int? MinGs, string? ProjectKey = null, List<string?>? SlotRequirements = null, bool LimitByCp = false);
 public sealed record TimeBody(string? Date, string? Time);
 public sealed record NoteBody(string? Note);
 public sealed record AttendanceBody(string? UserId, bool? Attended);

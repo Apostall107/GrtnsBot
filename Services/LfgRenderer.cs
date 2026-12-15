@@ -125,7 +125,7 @@ public static class LfgRenderer
 
         var actDesc = Tx.Get(gid, "lfg.wiz.actOption");
         foreach (var a in activities.Take(ActivityStore.MaxInMenu))
-            menu.AddOption(a.MinGs is { } min ? Trim($"{a.Name} · GS {min}+") : a.Name, a.Key, actDesc.Length == 0 ? null : actDesc);
+            menu.AddOption(a.MinGs is { } min ? Trim($"{a.Name} · {(a.LimitByCp ? "CP" : "GS")} {min}+") : a.Name, a.Key, actDesc.Length == 0 ? null : actDesc);
 
         if (hiddenByRole > 0)
             menu.AddOption(Tx.Get(gid, "lfg.wiz.allActivities"), AllActivitiesValue,
@@ -139,7 +139,7 @@ public static class LfgRenderer
 
         var hint = activities.Count == 0 && hidden == 0 ? Tx.Line(gid, "lfg.wiz.noActivities") : "";
         if (hidden > 0 && d.OwnerCharacter is { } owner)
-            hint += Tx.Line(gid, "lfg.wiz.noActivityForGs", ("name", Format.Sanitize(owner)), ("gs", d.OwnerGs?.ToString() ?? "—"));
+            hint += Tx.Line(gid, "lfg.wiz.noActivityForGs", ("name", Format.Sanitize(owner)), ("gs", (d.OwnerGs?.ToString() ?? "—") + (d.OwnerCp is { } ownerCp ? $" / CP {ownerCp}" : "")));
 
         return new Screen(Tx.Get(gid, "lfg.wiz.step2", ("size", d.Slots.Count)) + hint, null, comps);
     }
@@ -265,7 +265,7 @@ public static class LfgRenderer
         {
             var req = new List<string>();
             if (d.RequiredRoleIds.Count > 0) req.Add(string.Join(" / ", d.RequiredRoleIds.Select(id => $"<@&{id}>")));
-            if (d.MinGs is { } gs) req.Add($"GS {gs}+");
+            if (d.MinGs is { } gs) req.Add($"{(d.LimitByCp ? "CP" : "GS")} {gs}+");
             sb.AppendText(Tx.Get(gid, "lfg.wiz.requirements", ("list", string.Join(" · ", req))));
         }
         if (!string.IsNullOrWhiteSpace(d.Note)) sb.AppendText(Tx.Get(gid, "lfg.wiz.note", ("note", Format.Sanitize(d.Note))));
@@ -717,7 +717,7 @@ public static class LfgRenderer
         // Общие роли — только если есть слоты без своего требования
         if (g.RequiredRoleIds.Count > 0 && g.Slots.Any(s => s.Requirement == SlotRequirement.Inherit && s.Classes.Count == 0))
             parts.Add(string.Join(" / ", g.RequiredRoleIds.Select(id => $"<@&{id}>")));
-        if (g.MinGs is { } min) parts.Add($"GS {min}+");
+        if (g.MinGs is { } min) parts.Add($"{(g.LimitByCp ? "CP" : "GS")} {min}+");
         return parts.Count == 0 ? null : string.Join(" · ", parts);
     }
 }

@@ -34,7 +34,8 @@ public sealed class ActivityStore
         Get(guildId).Where(a => projectKey is null || a.ProjectKey is null || a.ProjectKey == projectKey).ToList();
 
     /// <summary>Персонаж с этим GS проходит на активность (нет минимума — проходит любой; GS не задан — только без минимума).</summary>
-    public static bool GsFits(Activity a, int? gs) => a.MinGs is not { } min || gs is { } v && v >= min;
+    public static bool GsFits(Activity a, int? gs, int? cp = null) =>
+        a.MinGs is not { } min || (a.LimitByCp ? cp : gs) is { } v && v >= min;
 
     public Activity? Find(ulong guildId, string key)
     {
@@ -42,7 +43,7 @@ public sealed class ActivityStore
             return _data.TryGetValue(guildId, out var list) ? list.Find(a => a.Key == key) : null;
     }
 
-    public string? Add(ulong guildId, string name, ulong roleId, string? projectKey = null, int? minGs = null)
+    public string? Add(ulong guildId, string name, ulong roleId, string? projectKey = null, int? minGs = null, bool limitByCp = false)
     {
         lock (_lock)
         {
@@ -53,14 +54,14 @@ public sealed class ActivityStore
             if (list.Any(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && a.ProjectKey == projectKey))
                 return $"Activity \"{name}\" already exists.";
 
-            list.Add(new Activity { Name = name, RoleId = roleId, ProjectKey = projectKey, MinGs = minGs });
+            list.Add(new Activity { Name = name, RoleId = roleId, ProjectKey = projectKey, MinGs = minGs, LimitByCp = limitByCp && minGs is not null });
             Save();
             return null;
         }
     }
 
     /// <summary>Переименовать активность и/или сменить роль для пинга.</summary>
-    public string? Update(ulong guildId, string key, string name, ulong roleId, int? minGs = null)
+    public string? Update(ulong guildId, string key, string name, ulong roleId, int? minGs = null, bool limitByCp = false)
     {
         lock (_lock)
         {
@@ -70,6 +71,7 @@ public sealed class ActivityStore
             activity.Name = name;
             activity.RoleId = roleId;
             activity.MinGs = minGs;
+            activity.LimitByCp = limitByCp && minGs is not null;
             Save();
             return null;
         }

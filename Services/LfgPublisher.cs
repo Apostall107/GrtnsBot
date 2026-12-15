@@ -23,7 +23,8 @@ public sealed record LfgPublishRequest(
     IReadOnlyList<ulong>? SlotRequirements = null,
     string? Note = null,
     IReadOnlyList<List<ulong>>? SlotClasses = null,
-    string? OwnerCharacter = null);
+    string? OwnerCharacter = null,
+    bool LimitByCp = false);
 
 /// <summary>Публикация сбора: пост с пингом роли, сохранение, ЛС участникам с ролью активности.</summary>
 public sealed class LfgPublisher(
@@ -48,6 +49,7 @@ public sealed class LfgPublisher(
             Slots = r.Slots.Select(role => new Slot { Role = role }).ToList(),
             RequiredRoleIds = r.RequiredRoleIds?.ToList() ?? [],
             MinGs = r.MinGs,
+            LimitByCp = r.LimitByCp,
             ProjectKey = r.ProjectKey,
             Note = r.Note
         };

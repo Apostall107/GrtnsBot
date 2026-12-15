@@ -208,7 +208,12 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
     public string? GsUnmet(LfgGroup group, ulong userId, string? characterName)
     {
         if (userId == group.OwnerId || group.MinGs is not { } min) return null;
-        return (characters.GetInfo(group.GuildId, userId, characterName, Scope(group))?.Gs ?? 0) < min
+        var info = characters.GetInfo(group.GuildId, userId, characterName, Scope(group));
+        if (group.LimitByCp)
+            return (info?.Armory is { Error: null } a ? a.CombatPower ?? 0 : 0) < min
+                ? Tx.Get(group.GuildId, "lfg.sign.cpRequirement", ("cp", min))
+                : null;
+        return (info?.Gs ?? 0) < min
             ? Tx.Get(group.GuildId, "lfg.sign.gsRequirement", ("gs", min))
             : null;
     }

@@ -109,7 +109,8 @@ public static partial class PanelApi
                         requirements = x.HasRequirements ? new
                         {
                             roles = x.RequiredRoleIds.Select(id => Role(guild, id)),
-                            minGs = x.MinGs
+                            minGs = x.MinGs,
+                            limitByCp = x.LimitByCp
                         } : null,
                         started = x.StartsAt is null || x.StartsAt <= DateTimeOffset.UtcNow,
                         canJoin = SlotRoleExtensions.All.ToDictionary(r => r.ToString(), r => x.CanJoinAs(r)),
@@ -597,7 +598,7 @@ public static partial class PanelApi
                         .Select(c => new { id = c.Id.ToString(), name = c is SocketVoiceChannel ? $"🔊 {c.Name}" : c.Name })
                     : null,
                 // mine: I have the activity's role (or it has none) — the form shows only these until "All activities"
-                activities = activities.Get(guildId).Select(a => new { key = a.Key, name = a.Name, role = Role(guild, a.RoleId), projectKey = a.ProjectKey, minGs = a.MinGs,
+                activities = activities.Get(guildId).Select(a => new { key = a.Key, name = a.Name, role = Role(guild, a.RoleId), projectKey = a.ProjectKey, minGs = a.MinGs, limitByCp = a.LimitByCp,
                     mine = a.RoleId == 0 || member?.Roles.Any(r => r.Id == a.RoleId) == true }),
                 templates = TemplatesDto(guild, templates),
                 // Мои персонажи по проектам: организатор выбирает, с кем идёт; от GS зависят доступные активности
@@ -641,11 +642,16 @@ public static partial class PanelApi
                 var scope = projects.Scope(guildId, project?.Key);
                 ownerCharacter = characters.Get(guildId, me, scope).FirstOrDefault(n => n.Equals(body.OwnerCharacter, StringComparison.OrdinalIgnoreCase));
                 if (ownerCharacter is null) return Error("Character not found.");
-                var ownerGs = characters.GetInfo(guildId, me, ownerCharacter, scope)?.Gs;
-                if (activity is not null && !ActivityStore.GsFits(activity, ownerGs))
-                    return Error($"{activity.Name} needs GS {activity.MinGs}+ — {ownerCharacter} has {ownerGs?.ToString() ?? "no GS"}.");
+                var ownerInfo = characters.GetInfo(guildId, me, ownerCharacter, scope);
+                var ownerGs = ownerInfo?.Gs;
+                var ownerCp = ownerInfo?.Armory is { Error: null } oa ? oa.CombatPower : null;
+                if (activity is not null && !ActivityStore.GsFits(activity, ownerGs, ownerCp))
+                    return activity.LimitByCp
+                        ? Error($"{activity.Name} needs CP {activity.MinGs}+ — {ownerCharacter} has {ownerCp?.ToString() ?? "no CP (link it to the armory)"}.")
+                        : Error($"{activity.Name} needs GS {activity.MinGs}+ — {ownerCharacter} has {ownerGs?.ToString() ?? "no GS"}.");
             }
             var minGs = body.MinGs is > 0 and <= 99999 ? body.MinGs : activity?.MinGs;
+            var limitByCp = body.MinGs is > 0 and <= 99999 ? body.LimitByCp : activity?.LimitByCp == true;
             // Слот 1 — организатор: роль по классу его персонажа, без требований
             if (profiles.OwnerSlotRole(guildId, me, ownerCharacter, project?.Key) is { } ownerRole && slots!.Count > 0)
             {
@@ -677,7 +683,7 @@ public static partial class PanelApi
                     access.Has(me, PanelPermissions.Lfg) ? ParseIds(body.MirrorChannelIds).Where(id => guild.GetTextChannel(id) is not null).Take(LfgPublisher.MaxMirrors).ToList() : null,
                     body.CreateVoice,
                     slotReq.Codes,
-                    LfgNote.Clean(body.Note), slotReq.Classes, ownerCharacter));
+                    LfgNote.Clean(body.Note), slotReq.Classes, ownerCharacter, limitByCp));
                 return Results.Ok(new { id = group.Id, jumpUrl, dmsStarted = dms });
             }
             catch (Exception ex) when (ex is InvalidOperationException or Discord.Net.HttpException)

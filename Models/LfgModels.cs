@@ -212,6 +212,8 @@ public sealed class Activity
     public string? ProjectKey { get; set; }
     /// <summary>Минимальный GS: персонаж с меньшим GS не видит активность при создании сбора; у сбора это требование GS.</summary>
     public int? MinGs { get; set; }
+    /// <summary>Минимум считается по боевой мощи (CP) из оружейной, а не по GS.</summary>
+    public bool LimitByCp { get; set; }
 }
 
 /// <summary>Черновик сбора, пока организатор проходит шаги в эфемерном сообщении.</summary>
@@ -236,9 +238,12 @@ public sealed class LfgDraft(ulong guildId, ulong channelId, ulong ownerId)
     /// <summary>Требования (из шаблона): нужна одна из ролей; минимальный GS персонажа.</summary>
     public List<ulong> RequiredRoleIds { get; set; } = [];
     public int? MinGs { get; set; }
-    /// <summary>Персонаж, с которым идёт организатор (выбирается первым шагом), и его GS.</summary>
+    /// <summary>Минимум (MinGs) считается по боевой мощи (CP), а не по GS.</summary>
+    public bool LimitByCp { get; set; }
+    /// <summary>Персонаж, с которым идёт организатор (выбирается первым шагом), его GS и боевая мощь.</summary>
     public string? OwnerCharacter { get; set; }
     public int? OwnerGs { get; set; }
+    public int? OwnerCp { get; set; }
     /// <summary>Страница слотов в шаге ролей (по 25 слотов — лимит меню Discord).</summary>
     public int SlotPage { get; set; }
     /// <summary>Показать полный выбор размера (2–25), а не только избранные 5 / 10 / 20.</summary>
@@ -279,6 +284,7 @@ public sealed class LfgGroup
         Slots = draft.Slots.Select(s => new Slot { Role = s.Role, Requirement = s.Requirement, Classes = s.Classes.ToList() }).ToList();
         RequiredRoleIds = draft.RequiredRoleIds.ToList();
         MinGs = draft.MinGs;
+        LimitByCp = draft.LimitByCp;
         ProjectKey = draft.ProjectKey;
         Note = LfgNote.Clean(draft.Note);
     }
@@ -331,9 +337,12 @@ public sealed class LfgGroup
     public List<ulong> RequiredRoleIds { get; set; } = [];
     /// <summary>Минимальный GS персонажа (из /character gs или сайта). Не указан или меньше — резерв.</summary>
     public int? MinGs { get; set; }
-    /// <summary>Персонаж, с которым идёт организатор (выбирается первым шагом), и его GS.</summary>
+    /// <summary>Минимум (MinGs) считается по боевой мощи (CP) персонажа из оружейной, а не по GS.</summary>
+    public bool LimitByCp { get; set; }
+    /// <summary>Персонаж, с которым идёт организатор (выбирается первым шагом), его GS и боевая мощь.</summary>
     public string? OwnerCharacter { get; set; }
     public int? OwnerGs { get; set; }
+    public int? OwnerCp { get; set; }
     /// <summary>Страница слотов в шаге ролей (по 25 слотов — лимит меню Discord).</summary>
     public int SlotPage { get; set; }
     /// <summary>Показать полный выбор размера (2–25), а не только избранные 5 / 10 / 20.</summary>
