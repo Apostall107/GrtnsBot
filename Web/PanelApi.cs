@@ -283,7 +283,7 @@ public static partial class PanelApi
             var projectKey = string.IsNullOrWhiteSpace(body.ProjectKey) ? null : body.ProjectKey;
             if (projectKey is not null && projects.Find(guildId, projectKey) is null) return Error("Project not found.");
 
-            if (body.MinGs is < 0 or > 99999) return Error("Minimum: 0–99999.");
+            if (body.MinGs is < 0 or > 99999999) return Error("Minimum: 0–99999999.");
             var error = activities.Add(guildId, name, roleId, projectKey, body.MinGs is > 0 ? body.MinGs : null, body.LimitByCp);
             return error is null ? Results.Ok() : Error(error);
         });
@@ -295,7 +295,7 @@ public static partial class PanelApi
             var name = (body.Name ?? "").Trim();
             if (name.Length is 0 or > MaxNameLength) return Error($"The name must be 1–{MaxNameLength} characters.");
             if (ParseId(body.RoleId) is not { } roleId || guild.GetRole(roleId) is null) return Error("Pick a role to ping.");
-            if (body.MinGs is < 0 or > 99999) return Error("Minimum: 0–99999.");
+            if (body.MinGs is < 0 or > 99999999) return Error("Minimum: 0–99999999.");
             var error = activities.Update(guildId, key, name, roleId, body.MinGs is > 0 ? body.MinGs : null, body.LimitByCp);
             return error is null ? Results.Ok() : Error(error);
         });

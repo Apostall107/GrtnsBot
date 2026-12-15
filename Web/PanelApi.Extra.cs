@@ -324,7 +324,7 @@ public static partial class PanelApi
                 slots.Add(r);
             }
             if (slots.Count is < LfgRenderer.MinSize or > LfgRenderer.MaxSize) return Error($"A group has {LfgRenderer.MinSize}–{LfgRenderer.MaxSize} slots.");
-            if (body.MinGs is < 0 or > 99999) return Error("Minimum: 0–99999.");
+            if (body.MinGs is < 0 or > 99999999) return Error("Minimum: 0–99999999.");
 
             var required = Requirements(guild, body.RequiredRoleIds) ?? [];
             var slotReq = SlotRequirement.Parse(body.SlotRequirements, slots.Count, GuildRoleIds(guild));
@@ -839,7 +839,7 @@ public static partial class PanelApi
         var slotReq = SlotRequirement.Parse(body.SlotRequirements, item.Slots.Count, GuildRoleIds(guild));
         item.SlotRequirements = slotReq.Codes;
         item.SlotClasses = slotReq.Classes;
-        if (body.MinGs is < 0 or > 99999) return "Minimum: 0–99999.";
+        if (body.MinGs is < 0 or > 99999999) return "Minimum: 0–99999999.";
         item.MinGs = body.MinGs is > 0 ? body.MinGs : null;
         item.LimitByCp = item.MinGs is not null && body.LimitByCp;
         item.Note = LfgNote.Clean(body.Note);

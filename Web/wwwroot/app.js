@@ -615,6 +615,15 @@ function armoryLink(a, label = "Armory") {
     title: `Official profile on aion2.plaync.com${a.server ? ` · ${a.server}` : ""}` }, icon("external-link", 12), label);
 }
 
+/** Minimum limit typed as 2800, 100k, 1.5k, 1kk / 1m (kk and m = million). Empty → null, junk → -1 (the server rejects it). */
+function parseLimit(v) {
+  const t = String(v == null ? "" : (v.value ?? v)).trim().toLowerCase().replace(/[\s_]/g, "");
+  if (t === "") return null;
+  const m = /^(\d+(?:[.,]\d+)?)(kk|кк|m|м|k|к)?$/.exec(t.replace(/,(?=\d{3}(?!\d))/g, ""));
+  if (!m) return -1;
+  const mul = !m[2] ? 1 : (m[2] === "k" || m[2] === "к") ? 1e3 : 1e6;
+  return Math.round(parseFloat(m[1].replace(",", ".")) * mul);
+}
 /** "GS 3000+" / "CP 90,000+" — the kind of a minimum limit. */
 const limLabel = (n, byCp) => `${byCp ? "CP" : "GS"} ${byCp ? fmtCp(n) : n}+`;
 const limKindSelect = byCp => h("select", { "aria-label": "Limit by", style: "width:80px" }, h("option", { value: "gs" }, "GS"), h("option", { value: "cp", selected: !!byCp }, "CP"));
@@ -4185,11 +4194,11 @@ async function pageLfg(main) {
     })))) : empty("No activities yet."));
   const nameIn = h("input", { placeholder: "Activity name, e.g. Fire Temple", maxlength: "100" });
   const roleIn = roleSelect("Role to ping…");
-  const minGsIn = h("input", { type: "number", min: "0", max: "99999", placeholder: "min value", style: "width:110px", title: "Optional: characters below the limit don't see the activity" });
+  const minGsIn = h("input", { type: "text", inputmode: "text", placeholder: "min, e.g. 100k", style: "width:130px", title: "Optional: characters below the limit don't see the activity" });
   const limKindIn = limKindSelect(false);
   const addBtn = h("button", { class: "btn" }, "➕ Add");
   addBtn.addEventListener("click", async () => {
-    const ok = await act(addBtn, () => gApi("POST", "/lfg/activities", { name: nameIn.value, roleId: roleIn.value, projectKey: P, minGs: minGsIn.value === "" ? null : Number(minGsIn.value), limitByCp: limKindIn.value === "cp" }),
+    const ok = await act(addBtn, () => gApi("POST", "/lfg/activities", { name: nameIn.value, roleId: roleIn.value, projectKey: P, minGs: parseLimit(minGsIn), limitByCp: limKindIn.value === "cp" }),
       mode === "project" ? `Activity added to ${project.name}.` : "Activity added.");
     if (ok !== undefined) refresh();
   });
@@ -4366,18 +4375,18 @@ function activityDialog(a) {
   const name = h("input", { maxlength: "100", value: a.name, style: "width:100%" });
   const role = roleSelect("Role to ping…");
   role.value = a.role.id;
-  const minGs = h("input", { type: "number", min: "0", max: "99999", placeholder: "none", value: a.minGs ?? "", style: "width:120px" });
+  const minGs = h("input", { type: "text", placeholder: "none, e.g. 100k", value: a.minGs ?? "", style: "width:140px" });
   const limKind = limKindSelect(a.limitByCp);
   const save = h("button", { class: "btn" }, "💾 Save");
   save.addEventListener("click", async () => {
-    if (await act(save, () => gApi("PUT", `/lfg/activities/${encodeURIComponent(a.key)}`, { name: name.value, roleId: role.value, minGs: minGs.value === "" ? null : Number(minGs.value), limitByCp: limKind.value === "cp" }),
+    if (await act(save, () => gApi("PUT", `/lfg/activities/${encodeURIComponent(a.key)}`, { name: name.value, roleId: role.value, minGs: parseLimit(minGs), limitByCp: limKind.value === "cp" }),
       "Activity saved.") !== undefined) { d.close(); refresh(); }
   });
   d.replaceChildren(h("h2", {}, `Edit activity: ${a.name}`),
     h("div", { class: "field" }, h("label", {}, "Name"), name),
     h("div", { class: "field" }, h("label", {}, "Role to ping"), role),
     h("div", { class: "field" }, h("label", {}, "Minimum GS or CP (optional)"), h("div", { class: "row" }, limKind, minGs),
-      h("span", { class: "muted small" }, "When creating a group, the organizer picks a character first: below the limit the activity isn't shown. The group gets this requirement. CP is the combat power from the official armory (the character must be linked).")),
+      h("span", { class: "muted small" }, "When creating a group, the organizer picks a character first: below the limit the activity isn't shown. The group gets this requirement. CP is the combat power from the official armory (the character must be linked). You can type 100k or 1kk.")),
     h("p", { class: "muted small" }, "Groups that are already posted keep the old name."),
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), save));
   d.showModal();
@@ -4492,7 +4501,7 @@ function lfgForm(acts, opts) {
     if (typeof minGs === "undefined" || typeof limKind === "undefined") return;
     const a = acts.find(x => x.key === activity.value);
     if (a && a.minGs != null) { minGs.value = a.minGs; autoGs = a.minGs; limKind.value = a.limitByCp ? "cp" : "gs"; }
-    else if (autoGs != null && Number(minGs.value) === autoGs) { minGs.value = ""; autoGs = null; limKind.value = "gs"; }
+    else if (autoGs != null && parseLimit(minGs) === autoGs) { minGs.value = ""; autoGs = null; limKind.value = "gs"; }
   };
   activity.addEventListener("change", applyActGs);
   if (charSel) charSel.addEventListener("change", () => { fillActivities(currentProject()); syncCustom(); applyActGs(); if (typeof drawSlots === "function") drawSlots(); });
@@ -4615,7 +4624,7 @@ function lfgForm(acts, opts) {
   req = makeReq(v.requiredRoles || []);
   drawSlots();
   const reqBox = h("div", {}, req.el);
-  const minGs = h("input", { type: "number", min: "0", max: "99999", placeholder: "none", value: v.minGs ?? "", style: "width:110px" });
+  const minGs = h("input", { type: "text", placeholder: "none, e.g. 100k", value: v.minGs ?? "", style: "width:130px" });
   const limKind = limKindSelect(v.limitByCp);
   if (v.minGs == null) applyActGs();
 
@@ -4725,7 +4734,7 @@ function lfgForm(acts, opts) {
       channelId: channel.value || null, activityKey: activity.value || null, customName: activity.value ? null : custom.value,
       slots: slots.slice(), notifyByDm: dm.checked, seatOwner: seat.checked,
       requiredRoleIds: req.value(), slotRequirements: slotReqs.slice(),
-      minGs: minGs.value === "" ? null : Number(minGs.value),
+      minGs: parseLimit(minGs),
       limitByCp: limKind.value === "cp",
       projectKey: currentProject(), createVoice: voice.checked,
       mirrorChannelIds: mirrorIds.slice(), note: tplMode ? undefined : (noteIn.value.trim() || null),

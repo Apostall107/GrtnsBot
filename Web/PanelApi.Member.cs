@@ -650,8 +650,8 @@ public static partial class PanelApi
                         ? Error($"{activity.Name} needs CP {activity.MinGs}+ — {ownerCharacter} has {ownerCp?.ToString() ?? "no CP (link it to the armory)"}.")
                         : Error($"{activity.Name} needs GS {activity.MinGs}+ — {ownerCharacter} has {ownerGs?.ToString() ?? "no GS"}.");
             }
-            var minGs = body.MinGs is > 0 and <= 99999 ? body.MinGs : activity?.MinGs;
-            var limitByCp = body.MinGs is > 0 and <= 99999 ? body.LimitByCp : activity?.LimitByCp == true;
+            var minGs = body.MinGs is > 0 and <= 99999999 ? body.MinGs : activity?.MinGs;
+            var limitByCp = body.MinGs is > 0 and <= 99999999 ? body.LimitByCp : activity?.LimitByCp == true;
             // Слот 1 — организатор: роль по классу его персонажа, без требований
             if (profiles.OwnerSlotRole(guildId, me, ownerCharacter, project?.Key) is { } ownerRole && slots!.Count > 0)
             {
