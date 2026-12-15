@@ -26,8 +26,9 @@ builder.Services.AddSingleton(new DiscordSocketConfig
     // GuildMembers — ЛС-оповещения LFG (привилегированный: включить "Server Members Intent" в Developer Portal → Bot)
     // GuildMessageReactions — роли по реакциям (панели ролей)
     // GuildMessages — кто когда писал (список неактивных; текст сообщений боту не нужен)
+    // GuildEmojis — обновления эмодзи сервера без перезапуска
     GatewayIntents = GatewayIntents.Guilds | GatewayIntents.GuildVoiceStates | GatewayIntents.GuildMembers | GatewayIntents.GuildMessageReactions
-        | GatewayIntents.GuildMessages,
+        | GatewayIntents.GuildMessages | GatewayIntents.GuildEmojis,
     AlwaysDownloadUsers = true,
     LogLevel = LogSeverity.Info
 });
