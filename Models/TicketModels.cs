@@ -160,4 +160,6 @@ public sealed class TicketPanel
     public List<string> TicketKeys { get; set; } = [];
     public ulong? ChannelId { get; set; }
     public ulong? MessageId { get; set; }
+    /// <summary>Держать панель внизу канала (StickyPanelService).</summary>
+    public bool Sticky { get; set; }
 }

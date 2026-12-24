@@ -12,13 +12,13 @@ namespace LfgBot.Web;
 public static partial class PanelApi
 {
     public sealed record TicketPanelBody(string? Title, string? Text, string? Color, string? ProjectKey, List<string>? TicketKeys,
-        Dictionary<string, PanelButtonsBody>? Buttons = null);
+        Dictionary<string, PanelButtonsBody>? Buttons = null, bool? Sticky = null);
     /// <summary>Кнопки подтикетов одного подпроекта, изменённые в окне панели.</summary>
     public sealed record PanelButtonsBody(List<RecipientBody>? Recipients, bool OnPanel);
 
     private static object TicketPanelDto(SocketGuild? guild, TicketPanel p) => new
     {
-        id = p.Id, title = p.Title, text = p.Text, color = p.Color, projectKey = p.ProjectKey, ticketKeys = p.TicketKeys,
+        id = p.Id, title = p.Title, text = p.Text, color = p.Color, projectKey = p.ProjectKey, ticketKeys = p.TicketKeys, sticky = p.Sticky,
         channelId = p.ChannelId?.ToString(),
         channel = p.ChannelId is { } c ? guild?.GetTextChannel(c)?.Name : null,
         jumpUrl = p.ChannelId is { } ch && p.MessageId is { } m ? $"https://discord.com/channels/{p.GuildId}/{ch}/{m}" : null
@@ -79,6 +79,7 @@ public static partial class PanelApi
             panel.Color = string.IsNullOrWhiteSpace(body.Color) ? null : body.Color.Trim();
             panel.ProjectKey = string.IsNullOrWhiteSpace(body.ProjectKey) ? null : body.ProjectKey;
             panel.TicketKeys = keys;
+            panel.Sticky = body.Sticky ?? panel.Sticky;
             if (panels.Save(panel) is { } error) return Error(error);
             var othersToo = false;
             foreach (var c in changed)
@@ -94,6 +95,10 @@ public static partial class PanelApi
             else await service.RefreshAsync(panel);
             return Results.Ok(TicketPanelDto(client.GetGuild(guildId), panels.Find(id)!));
         });
+
+        // Sticky: держать панель внизу канала (бот публикует её заново после новых сообщений)
+        g.MapPut("/panels/{id}/sticky", (ulong guildId, string id, StickyBody body, [FromServices] TicketPanelStore panels) =>
+            panels.Find(id) is { } p && p.GuildId == guildId && panels.SetSticky(id, body.Sticky) ? Results.Ok() : Error("This panel no longer exists."));
 
         g.MapPost("/panels/{id}/post", async (ulong guildId, string id, ChannelBody body,
             [FromServices] TicketPanelStore panels, [FromServices] TicketPanelService service) =>

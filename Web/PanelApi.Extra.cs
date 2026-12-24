@@ -1013,6 +1013,7 @@ public static partial class PanelApi
         ("DELETE", "/media/{id}", "media", "Deleted a media library image"),
         ("POST", "/tickets/panels", "tickets", "Created a sub-project ticket panel"),
         ("PUT", "/tickets/panels/{id}", "tickets", "Edited a sub-project ticket panel"),
+        ("PUT", "/tickets/panels/{id}/sticky", "tickets", "Changed sticky sub-project panel (keep at the bottom)"),
         ("POST", "/tickets/panels/{id}/post", "tickets", "Posted a sub-project ticket panel"),
         ("DELETE", "/tickets/panels/{id}", "tickets", "Deleted a sub-project ticket panel"),
         ("PUT", "/pages/{id}", "pages", "Edited a channel page"),
