@@ -397,6 +397,8 @@ code { background: var(--background); border: 1px solid var(--border); border-ra
 /* Forms inside cards */
 .question-row { margin-bottom: 6px; gap: 6px; }
 .question-row input[type=checkbox] { margin: 0; }
+.project-card .seg { flex-wrap: wrap; }
+.recipient-row { border: 1px solid var(--border-strong); border-radius: 10px; padding: var(--s3); margin-bottom: 8px; }
 .form-editor { border: 1px dashed var(--border-strong); border-radius: 10px; padding: var(--s3); }
 
 /* @ / # suggestions in text fields */

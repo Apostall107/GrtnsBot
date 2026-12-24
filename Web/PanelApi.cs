@@ -426,6 +426,10 @@ public static partial class PanelApi
                 staffRoles = p.StaffRoleIds.Select(id => Role(guild, id)),
                 staffUsers = p.StaffUserIds.Select(id => Member(guild, id)),
                 openUsers = p.OpenUserIds.Select(id => Member(guild, id)),
+                recipients = p.Recipients.Select(r => new
+                {
+                    id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id))
+                }),
                 memberRoles = p.MemberRoleIds.Select(id => Role(guild, id)),
                 openRoles = p.OpenRoleIds.Select(id => Role(guild, id)),
                 openRequireAll = p.OpenRequireAll,
@@ -513,6 +517,30 @@ public static partial class PanelApi
                     });
                 }
             }
+            // Адресаты: название и хотя бы одна роль или человек (null — форма их не прислала, не менять)
+            List<TicketRecipient>? recipients = null;
+            if (body.Recipients is not null)
+            {
+                if (body.Recipients.Count > TicketRecipient.MaxRecipients) return Error($"Up to {TicketRecipient.MaxRecipients} recipients (Discord menu limit).");
+                recipients = [];
+                foreach (var r in body.Recipients)
+                {
+                    var label = (r.Name ?? "").Trim();
+                    if (label.Length is 0 or > TicketRecipient.MaxName) return Error($"Recipient name: 1–{TicketRecipient.MaxName} characters.");
+                    if (recipients.Any(x => x.Name.Equals(label, StringComparison.OrdinalIgnoreCase))) return Error($"Recipient \"{label}\" is listed twice.");
+                    // Без id (только что добавлен и сохранён ещё раз) — по названию, чтобы открытые меню не устарели
+                    var known = existing.Recipients.Find(x => r.Id is null ? x.Name.Equals(label, StringComparison.OrdinalIgnoreCase) : x.Id == r.Id);
+                    var item = new TicketRecipient
+                    {
+                        Id = known is not null && recipients.All(x => x.Id != known.Id) ? known.Id : IdGen.New(),
+                        Name = label,
+                        RoleIds = ParseIds(r.RoleIds).Where(id => guild.GetRole(id) is not null).Distinct().Take(10).ToList(),
+                        UserIds = ParseIds(r.UserIds).Distinct().Take(25).ToList()
+                    };
+                    if (item.RoleIds.Count + item.UserIds.Count == 0) return Error($"Recipient \"{label}\": add at least one role or person.");
+                    recipients.Add(item);
+                }
+            }
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
             if (body.AutoCloseDays is < 2 or > 90) return Error("Auto-close: 2–90 days (empty = off).");
             var newName = string.IsNullOrWhiteSpace(body.Name) ? existing.Name : body.Name.Trim();
@@ -526,6 +554,7 @@ public static partial class PanelApi
                 p.StaffRoleIds = staff;
                 if (staffUsers is not null) p.StaffUserIds = staffUsers;
                 if (openUsers is not null) p.OpenUserIds = openUsers;
+                if (recipients is not null) p.Recipients = recipients;
                 p.MemberRoleIds = members;
                 p.OpenRoleIds = openRoles;
                 if (body.OpenRequireAll is { } ora) p.OpenRequireAll = ora;
@@ -569,6 +598,7 @@ public static partial class PanelApi
                 id = t.Id,
                 project = tickets.FindProject(guildId, t.ProjectKey)?.Name ?? "Deleted project",
                 applicant = Member(guild, t.UserId),
+                recipient = t.Recipient?.Name,
                 textChannel = guild.GetTextChannel(t.TextChannelId)?.Name,
                 voiceChannel = guild.GetVoiceChannel(t.VoiceChannelId)?.Name,
                 jumpUrl = $"https://discord.com/channels/{guildId}/{t.TextChannelId}",
@@ -608,6 +638,7 @@ public static partial class PanelApi
                     outcome = e.Outcome,
                     byName = e.ByName,
                     reason = e.Reason,
+                    recipient = e.Recipient,
                     answers = e.Answers.Select(a => new { question = a.Question, answer = a.Answer })
                 })
             });
@@ -1523,7 +1554,9 @@ public sealed record ProjectBody(string? Name, string? MemberRoleId, string? Gro
 public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>? MemberRoleIds, string? CategoryId, string? CustomText,
     bool? FormEnabled = null, List<QuestionBody>? Questions = null, int? AutoCloseDays = null, string? Name = null,
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
-    List<string>? StaffUserIds = null, List<string>? OpenUserIds = null);
+    List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
+    List<RecipientBody>? Recipients = null);
+public sealed record RecipientBody(string? Id, string? Name, List<string>? RoleIds, List<string>? UserIds);
 public sealed record QuestionBody(string? Id, string? Label, string? Placeholder, bool Long, bool Required, int? MaxLength, bool Birthday = false);
 public sealed record ChannelBody(string? ChannelId);
 public sealed record UserBody(string? UserId);

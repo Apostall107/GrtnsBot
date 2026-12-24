@@ -283,6 +283,7 @@ public static class BotTextCatalog
         T("ticket.msg.applicant", "Applicant line (- = hide)", "Applicant: {user}", "{user}", 500, optional: true);
         T("ticket.msg.voice", "Voice line (- = hide)", "Voice: {channel}", "{channel}", 500, optional: true);
         T("ticket.msg.leadership", "Leadership line (- = hide)", "Leadership: {roles}", "{roles}", 1000, optional: true);
+        T("ticket.msg.recipient", "Addressed-to line (- = hide)", "To: **{recipient}** ({mentions})", "{recipient}, {mentions}", 1000, optional: true);
         T("ticket.msg.roles", "Roles-on-approve line (- = hide)", "Roles on approve: {roles}", "{roles}", 1000, optional: true);
         T("ticket.msg.howTo", "How it works (- = hide)", "Leadership can **Approve** (the role is given and the ticket closes) or **Deny** (with a reason sent to the applicant). Anyone here can **Close** the ticket.", null, 2000, optional: true);
         T("ticket.msg.approved", "Approved line", "✅ **Approved** by {user}", "{user}", 500);
@@ -298,6 +299,9 @@ public static class BotTextCatalog
         T("ticket.pick", "Project choice text", "Choose the project you are applying to:", null, 1000);
         T("ticket.pickPlaceholder", "Project menu placeholder", "Choose a project", null, Placeholder);
         T("ticket.pickOption", "Project option description (- = none)", "Apply to {project}", "{project}", Option, optional: true);
+        T("ticket.recipientPick", "Recipient choice text", "Who is this **{project}** ticket for? Of the listed recipients, only the one you choose will see it.", "{project}", 1000);
+        T("ticket.recipientPlaceholder", "Recipient menu placeholder", "Choose a recipient", null, Placeholder);
+        T("ticket.recipientGone", "Recipient not chosen or removed", "Choose who the ticket is for — this recipient is no longer available. Open the ticket again.", null, 500);
         T("ticket.noProjects", "No projects", "No projects yet. A moderator can add them with `/ticket-project add`.", null, 1000);
         T("ticket.noneForYou", "No projects you can open", "There are no ticket types available to you right now.", null, 1000);
         T("ticket.cantOpen", "Can't open this project", "You don't have the role required to open **{project}** tickets.", "{project}", 1000);

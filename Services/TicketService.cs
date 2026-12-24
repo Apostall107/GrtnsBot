@@ -152,11 +152,13 @@ public sealed class TicketService(
 
     /// <summary>Создаёт тикет: приватные текстовый и голосовой каналы, сообщение с анкетой и кнопками.</summary>
     public async Task<(Ticket? Ticket, string? Error)> CreateAsync(SocketGuild guild, IGuildUser user, TicketProject project,
-        IReadOnlyList<TicketAnswer> answers, string source)
+        IReadOnlyList<TicketAnswer> answers, string source, string? recipientId = null)
     {
         if (OpenTicket(guild, user.Id, project) is { } open)
             return (null, Tx.Get(guild.Id, "ticket.alreadyOpen", ("project", project.Name), ("channel", $"<#{open.TextChannelId}>")));
         if (Validate(project, answers, guild.Id) is { } invalid) return (null, invalid);
+        var recipient = project.Recipients.Find(r => r.Id == recipientId);
+        if (recipient is null && project.Recipients.Count > 0) return (null, Tx.Get(guild.Id, "ticket.recipientGone"));
 
         // Вопрос о дне рождения: дата сразу в модуль «Дни рождения» (перезапишет прежнюю)
         if (project.FormEnabled)
@@ -170,7 +172,7 @@ public sealed class TicketService(
         try
         {
             var categoryId = await EnsureCategoryAsync(guild, project);
-            var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, project, user.Id));
+            var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, project, recipient, user.Id));
 
             var text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user), p =>
             {
@@ -202,10 +204,15 @@ public sealed class TicketService(
                 TextChannelId = text.Id,
                 VoiceChannelId = voice.Id,
                 Answers = answers.Where(a => !string.IsNullOrWhiteSpace(a.Answer))
-                    .Select(a => new TicketAnswer { Question = a.Question, Answer = a.Answer.Trim() }).ToList()
+                    .Select(a => new TicketAnswer { Question = a.Question, Answer = a.Answer.Trim() }).ToList(),
+                Recipient = recipient is null ? null : new TicketRecipient
+                {
+                    Id = recipient.Id, Name = recipient.Name, RoleIds = recipient.RoleIds.ToList(), UserIds = recipient.UserIds.ToList()
+                }
             };
             store.AddTicket(ticket);
-            audit.Add(guild.Id, user.Id, user.DisplayName, source, "tickets", "Opened ticket", project.Name);
+            audit.Add(guild.Id, user.Id, user.DisplayName, source, "tickets", "Opened ticket",
+                project.Name + (recipient is null ? "" : $" · to {recipient.Name}"));
 
             try
             {
@@ -338,6 +345,7 @@ public sealed class TicketService(
             ById = by?.Id,
             ByName = by is null ? null : (by as IGuildUser)?.DisplayName ?? by.GlobalName ?? by.Username,
             Reason = reason,
+            Recipient = ticket.Recipient?.Name,
             Answers = ticket.Answers.ToList()
         });
     }
@@ -364,8 +372,13 @@ public sealed class TicketService(
         return created.Id;
     }
 
-    /// <summary>Канал видят только заявитель, руководство проекта и сам бот.</summary>
-    private List<Overwrite> BuildOverwrites(SocketGuild guild, TicketProject project, ulong applicantId)
+    /// <summary>Может вести этот тикет (Approve / Deny / Done): руководство проекта или его адресат.</summary>
+    public static bool IsStaff(TicketProject project, Ticket ticket, IGuildUser user) =>
+        user.RoleIds.Any(project.StaffRoleIds.Contains) || project.StaffUserIds.Contains(user.Id) ||
+        (ticket.Recipient is { } r && (user.RoleIds.Any(r.RoleIds.Contains) || r.UserIds.Contains(user.Id)));
+
+    /// <summary>Канал видят только заявитель, руководство проекта, выбранный адресат и сам бот.</summary>
+    private List<Overwrite> BuildOverwrites(SocketGuild guild, TicketProject project, TicketRecipient? recipient, ulong applicantId)
     {
         var member = OverwritePermissions.InheritAll.Modify(
             viewChannel: PermValue.Allow,
@@ -382,9 +395,12 @@ public sealed class TicketService(
             new(client.CurrentUser.Id, PermissionTarget.User, member.Modify(manageChannel: PermValue.Allow)),
             new(applicantId, PermissionTarget.User, member)
         };
-        overwrites.AddRange(project.StaffRoleIds.Select(roleId => new Overwrite(roleId, PermissionTarget.Role, member)));
+        // Удалённые с сервера роли адресата пропускаем: из-за них Discord отклонил бы создание канала
+        var recipientRoles = (recipient?.RoleIds ?? []).Where(id => guild.GetRole(id) is not null);
+        overwrites.AddRange(project.StaffRoleIds.Concat(recipientRoles).Distinct()
+            .Select(roleId => new Overwrite(roleId, PermissionTarget.Role, member)));
         // Отдельные люди руководства (заявителю доступ есть всегда — выше)
-        overwrites.AddRange(project.StaffUserIds.Where(id => id != applicantId).Distinct()
+        overwrites.AddRange(project.StaffUserIds.Concat(recipient?.UserIds ?? []).Where(id => id != applicantId).Distinct()
             .Select(id => new Overwrite(id, PermissionTarget.User, member)));
         return overwrites;
     }

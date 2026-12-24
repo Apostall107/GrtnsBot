@@ -42,6 +42,16 @@ public static class TicketRenderer
         return new ComponentBuilder().WithSelectMenu(menu).Build();
     }
 
+    /// <summary>Кому адресовать тикет — меню перед анкетой / созданием.</summary>
+    public static MessageComponent RecipientPicker(ulong gid, TicketProject project)
+    {
+        var menu = new SelectMenuBuilder()
+            .WithCustomId($"ticket:to:{project.Key}")
+            .WithPlaceholder(Tx.Get(gid, "ticket.recipientPlaceholder"));
+        foreach (var r in project.Recipients.Take(TicketRecipient.MaxRecipients)) menu.AddOption(r.Name, r.Id);
+        return new ComponentBuilder().WithSelectMenu(menu).Build();
+    }
+
     // ---------- Сообщение внутри тикета ----------
     public const int MaxCustomTextLength = 4000;
 
@@ -55,6 +65,9 @@ public static class TicketRenderer
         var sb = new StringBuilder();
         sb.AppendText(Tx.Get(gid, "ticket.msg.applicant", ("user", $"<@{t.UserId}>")));
         sb.AppendText(Tx.Get(gid, "ticket.msg.voice", ("channel", $"<#{t.VoiceChannelId}>")));
+        if (t.Recipient is { } to)
+            sb.AppendText(Tx.Get(gid, "ticket.msg.recipient", ("recipient", Format.Sanitize(to.Name)),
+                ("mentions", string.Join(", ", to.RoleIds.Select(r => $"<@&{r}>").Concat(to.UserIds.Select(u => $"<@{u}>"))))));
         if (p is not null && p.StaffRoleIds.Count + p.StaffUserIds.Count > 0)
             sb.AppendText(Tx.Get(gid, "ticket.msg.leadership", ("roles", string.Join(", ",
                 p.StaffRoleIds.Select(r => $"<@&{r}>").Concat(p.StaffUserIds.Select(u => $"<@{u}>"))))));
@@ -115,13 +128,13 @@ public static class TicketRenderer
     private static string Clip(string text, int max) =>
         string.IsNullOrWhiteSpace(text) ? "—" : text.Length <= max ? text : text[..(max - 1)] + "…";
 
-    /// <summary>Окно анкеты проекта (вопросы → поля q0..q4).</summary>
-    public static Modal FormModal(ulong gid, TicketProject p)
+    /// <summary>Окно анкеты проекта (вопросы → поля q0..q4); recipientId — выбранный адресат, если он есть.</summary>
+    public static Modal FormModal(ulong gid, TicketProject p, string? recipientId = null)
     {
         var title = Tx.Get(gid, "ticket.formTitle", ("project", p.Name));
         var modal = new ModalBuilder()
             .WithTitle(title.Length <= 45 ? title : title[..45])
-            .WithCustomId($"ticket:form:{p.Key}");
+            .WithCustomId(recipientId is null ? $"ticket:form:{p.Key}" : $"ticket:formto:{p.Key}:{recipientId}");
         for (var i = 0; i < Math.Min(p.Questions.Count, TicketQuestion.MaxQuestions); i++)
         {
             var q = p.Questions[i];

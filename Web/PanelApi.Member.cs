@@ -779,6 +779,7 @@ public static partial class PanelApi
                     hasRoles = member is not null && TicketService.AlreadyHasRoles(p, member) is not null,
                     openTicketUrl = open is not null && guild.GetTextChannel(open.TextChannelId) is not null
                         ? $"https://discord.com/channels/{guildId}/{open.TextChannelId}" : null,
+                    recipients = p.Recipients.Select(r => new { id = r.Id, name = r.Name }),
                     questions = p.FormEnabled
                         ? p.Questions.Take(TicketQuestion.MaxQuestions).Select(q => new
                         {
@@ -810,7 +811,7 @@ public static partial class PanelApi
                 }).ToList()
                 : new List<TicketAnswer>();
 
-            var (ticket, error) = await service.CreateAsync(guild, member, project, answers, "web");
+            var (ticket, error) = await service.CreateAsync(guild, member, project, answers, "web", body.RecipientId);
             return ticket is null
                 ? Error(StripMarkdown(error ?? "Couldn't create the ticket."))
                 : Results.Ok(new { jumpUrl = $"https://discord.com/channels/{guildId}/{ticket.TextChannelId}" });
@@ -878,7 +879,7 @@ public sealed record CharacterBody(string? Name);
 public sealed record CharacterProfileBody(string? ClassRoleId, string? Comment, int? Gs = null, int? Race = null, int? ServerId = null);
 public sealed record DmBody(bool Enabled);
 public sealed record RoomPrefsBody(string? Name, int? Limit, bool Locked);
-public sealed record ApplyBody(string? ProjectKey, Dictionary<string, string?>? Answers);
+public sealed record ApplyBody(string? ProjectKey, Dictionary<string, string?>? Answers, string? RecipientId = null);
 public sealed record RoomActionBody(string? Action, string? Name, int? Limit);
 
 public sealed record CharacterRenameBody(string? Name);

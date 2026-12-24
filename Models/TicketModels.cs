@@ -35,6 +35,24 @@ public sealed class TicketProject
     public List<TicketQuestion> Questions { get; set; } = [];
     /// <summary>Закрывать тикет без сообщений N дней (с предупреждением за сутки). null — не закрывать.</summary>
     public int? AutoCloseDays { get; set; }
+    /// <summary>
+    /// Адресаты (например, коучи по билдам): заявитель выбирает одного при открытии. Адресат видит и ведёт только
+    /// тикеты, адресованные ему; руководство проекта — все. Пусто — выбора нет.
+    /// </summary>
+    public List<TicketRecipient> Recipients { get; set; } = [];
+}
+
+/// <summary>Кому можно адресовать тикет: роли и/или отдельные люди под одним названием.</summary>
+public sealed class TicketRecipient
+{
+    /// <summary>Лимит пунктов в выпадающем списке Discord.</summary>
+    public const int MaxRecipients = 25;
+    public const int MaxName = 80;
+
+    public string Id { get; set; } = IdGen.New();
+    public string Name { get; set; } = "";
+    public List<ulong> RoleIds { get; set; } = [];
+    public List<ulong> UserIds { get; set; } = [];
 }
 
 /// <summary>Вопрос анкеты проекта.</summary>
@@ -77,6 +95,8 @@ public sealed class Ticket
     public List<TicketAnswer> Answers { get; set; } = [];
     /// <summary>Когда бот предупредил об авто-закрытии (null — не предупреждал).</summary>
     public DateTimeOffset? WarnedAt { get; set; }
+    /// <summary>Кому адресован тикет — копия на момент открытия (как и права каналов). null — всему руководству.</summary>
+    public TicketRecipient? Recipient { get; set; }
 }
 
 /// <summary>Закрытый тикет в архиве (data/ticket-archive.json).</summary>
@@ -97,6 +117,8 @@ public sealed class TicketArchiveEntry
     public ulong? ById { get; set; }
     public string? ByName { get; set; }
     public string? Reason { get; set; }
+    /// <summary>Кому был адресован тикет (название адресата).</summary>
+    public string? Recipient { get; set; }
     public List<TicketAnswer> Answers { get; set; } = [];
 }
 
