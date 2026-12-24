@@ -475,6 +475,14 @@ public static partial class PanelApi
         return (recipients, null);
     }
 
+    /// <summary>Что из проекта видно на опубликованных панелях.</summary>
+    private static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
+        ? "\n" + string.Join("\n", p.Recipients.Select(r => $"{r.Id}|{r.Name}|{r.Emoji}|{r.Color}")) : "");
+
+    /// <summary>Поменялся ли свой текст у кнопок — тогда открытые тикеты надо перерисовать.</summary>
+    private static bool ButtonTextChanged(TicketProject before, List<TicketRecipient> after) =>
+        before.Recipients.Any(o => after.Find(r => r.Id == o.Id)?.Text != o.Text);
+
     private static void MapTickets(RouteGroupBuilder g)
     {
         // Проекты бота — чтобы привязать к ним тикет-системы (панели подпроектов)
@@ -585,10 +593,8 @@ public static partial class PanelApi
                 return Error($"Project \"{newName}\" already exists.");
 
             var textChanged = text != existing.CustomText || newName != existing.Name ||
-                (recipients is not null && existing.Recipients.Any(o => recipients.Find(r => r.Id == o.Id)?.Text != o.Text));
-            // Что из проекта видно на опубликованных панелях (existing меняется при сохранении)
-            static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
-                ? "\n" + string.Join("\n", p.Recipients.Select(r => $"{r.Id}|{r.Name}|{r.Emoji}|{r.Color}")) : "");
+                (recipients is not null && ButtonTextChanged(existing, recipients));
+            // existing меняется при сохранении
             var panelBefore = PanelLook(existing);
             tickets.UpdateProject(guildId, key, p =>
             {
@@ -622,6 +628,29 @@ public static partial class PanelApi
                 ticketsUpdated = refreshed.Updated,
                 ticketsTotal = refreshed.Total
             });
+        });
+
+        // Только кнопки подтикетов — из окна панели подпроектов (остальные настройки проекта не трогаются)
+        g.MapPut("/projects/{key}/buttons", async (ulong guildId, string key, ProjectButtonsBody body, DiscordSocketClient client,
+            TicketStore tickets, TicketMessageService ticketMessages, [Microsoft.AspNetCore.Mvc.FromServices] TicketPanelService ticketPanels) =>
+        {
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
+            if (tickets.FindProject(guildId, key) is not { } existing) return Error("This project no longer exists.");
+            if (body.Recipients is null) return Error("No buttons in the request.");
+            var (recipients, buttonError) = ParseRecipients(guild, existing, body.Recipients);
+            if (recipients is null) return Error(buttonError!);
+            if (ticketPanels.CheckPanels(guildId, new TicketProject { Key = key, Recipients = recipients, RecipientsOnPanel = body.RecipientsOnPanel }) is { } tooMany)
+                return Error(tooMany);
+            var textChanged = ButtonTextChanged(existing, recipients);
+            var panelBefore = PanelLook(existing);
+            tickets.UpdateProject(guildId, key, p =>
+            {
+                p.Recipients = recipients;
+                p.RecipientsOnPanel = body.RecipientsOnPanel;
+            });
+            if (panelBefore != PanelLook(tickets.FindProject(guildId, key)!)) await ticketPanels.RefreshAllAsync(guildId);
+            if (textChanged && tickets.GetTickets(guildId).Any(t => t.ProjectKey == key)) await ticketMessages.RefreshProjectAsync(guildId, key);
+            return Results.Ok(new { ok = true });
         });
 
         g.MapDelete("/projects/{key}", async (ulong guildId, string key, TicketStore tickets,
@@ -1598,6 +1627,7 @@ public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>?
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
     List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
     List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null);
+public sealed record ProjectButtonsBody(List<RecipientBody>? Recipients, bool RecipientsOnPanel);
 public sealed record RecipientBody(string? Id, string? Name, List<string>? RoleIds, List<string>? UserIds,
     string? Emoji = null, string? Color = null, string? Text = null, bool OwnForm = false, List<QuestionBody>? Questions = null);
 public sealed record QuestionBody(string? Id, string? Label, string? Placeholder, bool Long, bool Required, int? MaxLength, bool Birthday = false);

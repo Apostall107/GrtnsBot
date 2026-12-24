@@ -959,6 +959,7 @@ public static partial class PanelApi
         ("PUT", "/lfg/recurring/{id}", "lfg", "Edited recurring LFG"),
         ("DELETE", "/lfg/recurring/{id}", "lfg", "Removed recurring LFG"),
         ("POST", "/tickets/projects", "tickets", "Added ticket project"),
+        ("PUT", "/tickets/projects/{key}/buttons", "tickets", "Edited sub-ticket buttons"),
         ("PUT", "/tickets/projects/{key}", "tickets", "Edited ticket project"),
         ("DELETE", "/tickets/projects/{key}", "tickets", "Removed ticket project"),
         ("POST", "/tickets/open/{ticketId}/close", "tickets", "Force-closed ticket"),

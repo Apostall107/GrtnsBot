@@ -5563,13 +5563,34 @@ async function ticketPanelsSection(main, scope = null) {
   await load();
 }
 
-function ticketPanelEditor(p, d, reload) {
+async function ticketPanelEditor(p, d, reload) {
+  let projects;
+  try { projects = await gApi("GET", "/tickets/projects"); } catch (e) { return toast(e.message, "error"); }
   const dlg = dialog();
   dlg.classList.add("xwide");
   dlg.onclose = () => dlg.classList.remove("xwide");
   const v = { title: p.title, text: p.text || "", color: p.color || null, projectKey: p.projectKey || "", ticketKeys: [...(p.ticketKeys || [])] };
   const preview = h("div", { class: "dc-frame" });
-  const update = () => preview.replaceChildren(ticketPanelPreview({ ...v, color: color.value() }, d.types));
+  // Редакторы кнопок отмеченных подпроектов; живут, пока открыто окно, чтобы правки не терялись при перерисовке
+  const editors = new Map();
+  const update = () => preview.replaceChildren(ticketPanelPreview({ ...v, color: color.value() }, d.types.map(t => {
+    const ed = editors.get(t.key);
+    return ed ? { ...t, buttons: ed.rec.onPanel() ? ed.rec.value().map(b => ({ ...b, name: b.name || "…" })) : [] } : t;
+  })));
+  const editorOf = key => {
+    const project = projects.find(x => x.key === key);
+    if (!project) return null;
+    if (!editors.has(key)) {
+      // Первые кнопки, добавленные отсюда, по умолчанию сразу на панели
+      const rec = recipientEditor({ ...project, recipientsOnPanel: project.recipients.length ? project.recipientsOnPanel : true }, () => update());
+      for (const ev of ["input", "change"]) rec.el.addEventListener(ev, () => update());
+      const body = () => ({ recipients: rec.value(), recipientsOnPanel: rec.onPanel() });
+      const el = h("details", { class: "recipient-more", style: "margin-top:10px", open: v.ticketKeys.length === 1 || project.recipients.length > 0 },
+        h("summary", {}, h("b", {}, project.name), " — buttons and reviewers"), rec.el);
+      editors.set(key, { rec, body, el, saved: JSON.stringify(body()) });
+    }
+    return editors.get(key).el;
+  };
   const title = h("input", { maxlength: "256", value: v.title, style: "width:100%" });
   title.addEventListener("input", () => { v.title = title.value; update(); });
   const text = h("textarea", { maxlength: "4096", rows: "5", placeholder: "Text above the buttons — what each ticket is for, who can apply", style: "width:100%" });
@@ -5580,7 +5601,9 @@ function ticketPanelEditor(p, d, reload) {
   if (v.projectKey && !d.groups.some(g => g.key === v.projectKey)) v.projectKey = "";
   proj.value = v.projectKey;
   const list = h("div", { class: "check-list" });
+  const buttonsBox = h("div", {});
   const draw = () => {
+    buttonsBox.replaceChildren(...v.ticketKeys.map(editorOf).filter(Boolean));
     // выбранные — в порядке кнопок, затем остальные системы этого проекта
     const pool = d.types.filter(t => v.projectKey ? t.parentKey === v.projectKey || v.ticketKeys.includes(t.key) : true);
     const ordered = [...v.ticketKeys.map(k => pool.find(t => t.key === k)).filter(Boolean), ...pool.filter(t => !v.ticketKeys.includes(t.key))];
@@ -5612,7 +5635,10 @@ function ticketPanelEditor(p, d, reload) {
       const r = await act(ok, () => gApi("POST", "/tickets/projects", { name: nm.value.trim(), memberRoleId: role.value, parentKey: v.projectKey || null }), "Ticket type created.");
       if (r === undefined) return;
       nd.close();
-      try { const fresh = await gApi("GET", "/tickets/panels"); d.types = fresh.types; } catch { /* list stays */ }
+      try {
+        const [fresh, all] = await Promise.all([gApi("GET", "/tickets/panels"), gApi("GET", "/tickets/projects")]);
+        d.types = fresh.types; projects = all;
+      } catch { /* list stays */ }
       if (r && r.key && v.ticketKeys.length < 25) v.ticketKeys.push(r.key);
       draw(); update();
     });
@@ -5630,17 +5656,25 @@ function ticketPanelEditor(p, d, reload) {
   draw(); update();
   const save = h("button", { class: "btn" }, icon("check", 15), "Save");
   save.addEventListener("click", async () => {
-    if (await act(save, () => gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys }),
+    if (await act(save, async () => {
+      for (const [key, ed] of editors) {
+        const body = ed.body(), now = JSON.stringify(body);
+        if (now === ed.saved) continue;
+        await gApi("PUT", `/tickets/projects/${encodeURIComponent(key)}/buttons`, body);
+        ed.saved = now;
+      }
+      return gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys });
+    },
       p.jumpUrl ? "Saved — the posted panel is updated." : "Saved.") !== undefined) { dlg.close(); reload(); }
   });
   dlg.replaceChildren(h("h2", {}, "Sub-project panel"),
-    h("div", { class: "editor-layout" },
+    h("div", { class: "editor-layout", style: "flex:1 1 auto;min-height:0;overflow-y:auto" },
       h("div", {},
         h("div", { class: "field" }, h("label", {}, "Title"), title),
         h("div", { class: "field" }, h("label", {}, "Text"), text),
         h("div", { class: "field" }, h("label", {}, "Color"), color.el),
         h("div", { class: "field" }, h("label", {}, "Main project"), proj),
-        h("div", { class: "field" }, h("label", {}, "Sub-projects — one button each, up to 25"), list,
+        h("div", { class: "field" }, h("label", {}, "Sub-projects — one button each or your own buttons, up to 25"), list, buttonsBox,
           h("div", { class: "row", style: "gap:8px;margin-top:8px;flex-wrap:wrap" }, newType,
             h("span", { class: "muted small" }, "A sub-project is a kind of application inside the main project (GvG application, POV review…) — also a tab inside the project on the Tickets page.")))),
       h("div", { class: "editor-preview" }, h("h3", {}, "Preview"), preview,
@@ -6021,7 +6055,7 @@ function recipientEditor(p, onChange) {
       h("div", { class: "field" }, h("label", {}, "Ticket text"), text), form.el);
     item.emojiBox = h("div", {});
     item.drawEmoji = () => {
-      const f = emojiField(item.emoji, emojis, () => { item.emoji = f.value(); });
+      const f = emojiField(item.emoji, emojis, () => { item.emoji = f.value(); onChange(); });
       item.emojiBox.replaceChildren(f.el);
     };
     item.drawEmoji();
@@ -6031,21 +6065,22 @@ function recipientEditor(p, onChange) {
   gApi("GET", "/tickets/emojis").then(list => { emojis = list; items.forEach(r => r.drawEmoji()); }).catch(() => { /* unicode only */ });
   const list = h("div", {});
   const add = h("button", { class: "btn secondary", type: "button" }, "➕ Add button");
-  const onPanel = toggle(!!p.recipientsOnPanel, "Show these buttons right on the sub-project panel instead of the single project button");
+  const onPanel = toggle(!!p.recipientsOnPanel, "Show these buttons right on the sub-project panel instead of the single project button", onChange);
+  const changed = () => { draw(); onChange(); };
   const draw = () => {
     list.replaceChildren(...items.map((r, i) => h("div", { class: "recipient-row" },
       h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:nowrap" }, r.name,
         h("button", { class: "btn ghost", type: "button", title: "Up", "aria-label": "Up", disabled: i === 0,
-          onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); } }, "↑"),
+          onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; changed(); } }, "↑"),
         h("button", { class: "btn ghost icon-only sm danger-text", type: "button", title: "Remove", "aria-label": "Remove",
-          onclick: () => removeLocal(items, i, draw, "Button removed (after Save).") }, icon("trash-2", 15))),
+          onclick: () => removeLocal(items, i, changed, "Button removed (after Save).") }, icon("trash-2", 15))),
       h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:wrap" }, r.emojiBox, r.color),
       h("div", { class: "field" }, h("label", {}, "Reviewers"), r.roles.el),
       r.more)));
     add.disabled = items.length >= 25;
     onPanel.el.style.display = items.length ? "" : "none";
   };
-  add.addEventListener("click", () => { const r = make({}); items.push(r); draw(); r.name.focus(); });
+  add.addEventListener("click", () => { const r = make({}); items.push(r); changed(); r.name.focus(); });
   draw();
   return {
     el: h("div", { class: "field" },
