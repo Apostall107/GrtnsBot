@@ -11,7 +11,7 @@ public sealed class TicketMessageService(DiscordSocketClient client, TicketStore
     /// <summary>Скольких последних сообщений канала хватает, чтобы найти сообщение тикета.</summary>
     private const int SearchLimit = 100;
 
-    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и адресата (не выбран — всего руководства).</summary>
+    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и ревьюверов кнопки подтикета (без неё — всего руководства).</summary>
     public async Task PostAsync(ITextChannel channel, Ticket ticket, TicketProject project)
     {
         var (embeds, comps) = TicketRenderer.TicketMessage(ticket, project);

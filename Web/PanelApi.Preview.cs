@@ -149,8 +149,8 @@ public static partial class PanelApi
                     var projects = ticketStore.GetProjects(guildId);
                     if (projects.Count > 0) Add("Project picker", () => MessagePreview(guild, null, [], TicketRenderer.ProjectPicker(guildId, projects)));
                     if (projects.FirstOrDefault(p => p.Recipients.Count > 0) is { } withTo)
-                        Add($"Recipient picker · {withTo.Name}", () => MessagePreview(guild,
-                            Tx.Get(guildId, "ticket.recipientPick", ("project", withTo.Name)), [], TicketRenderer.RecipientPicker(guildId, withTo)));
+                        Add($"Sub-ticket buttons · {withTo.Name}", () => MessagePreview(guild,
+                            Tx.Get(guildId, "ticket.recipientPick", ("project", withTo.Name)), [], TicketRenderer.RecipientPicker(withTo)));
                     if (projects.FirstOrDefault(p => p.FormEnabled && p.Questions.Count > 0) is { } withForm)
                         Add($"Application form · {withForm.Name}", () => ModalPreview(TicketRenderer.FormModal(guildId, withForm)));
                     break;
@@ -177,7 +177,9 @@ public static partial class PanelApi
                 Recipients = body.Recipients is null ? project.Recipients
                     : body.Recipients.Where(r => !string.IsNullOrWhiteSpace(r.Name)).Select(r => new TicketRecipient
                     {
-                        Name = r.Name!.Trim(), RoleIds = ParseIds(r.RoleIds).ToList(), UserIds = ParseIds(r.UserIds).ToList()
+                        Name = r.Name!.Trim(), RoleIds = ParseIds(r.RoleIds).ToList(), UserIds = ParseIds(r.UserIds).ToList(),
+                        Text = string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim(), OwnForm = r.OwnForm,
+                        Questions = (r.Questions ?? []).Where(q => !string.IsNullOrWhiteSpace(q.Label)).Select(q => new TicketQuestion { Label = q.Label!.Trim() }).ToList()
                     }).ToList(),
                 CustomText = body.CustomText is null ? project.CustomText : body.CustomText,
                 FormEnabled = body.FormEnabled ?? project.FormEnabled,
@@ -275,9 +277,8 @@ public static partial class PanelApi
             ProjectKey = project.Key,
             UserId = user.UserId() ?? 0,
             VoiceChannelId = guild.VoiceChannels.FirstOrDefault()?.Id ?? 0,
-            Answers = project.FormEnabled
-                ? project.Questions.Take(5).Select(q => new TicketAnswer { Question = q.Label, Answer = "Answer of the applicant…" }).ToList()
-                : [],
+            Answers = TicketService.QuestionsOf(project, project.Recipients.FirstOrDefault()?.Id)
+                .Select(q => new TicketAnswer { Question = q.Label, Answer = "Answer of the applicant…" }).ToList(),
             Recipient = project.Recipients.FirstOrDefault()
         };
         var (embeds, comps) = TicketRenderer.TicketMessage(ticket, project);

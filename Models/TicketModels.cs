@@ -36,16 +36,18 @@ public sealed class TicketProject
     /// <summary>Закрывать тикет без сообщений N дней (с предупреждением за сутки). null — не закрывать.</summary>
     public int? AutoCloseDays { get; set; }
     /// <summary>
-    /// Адресаты (например, коучи по билдам): заявитель выбирает одного при открытии. Адресат видит и ведёт только
-    /// тикеты, адресованные ему; руководство проекта — все. Пусто — выбора нет.
+    /// Кнопки подтикетов (например, разбор по билдам): заявитель выбирает одну при открытии. Ревьюверы кнопки видят и ведут
+    /// только её тикеты; руководство проекта — все. Пусто — выбора нет.
     /// </summary>
     public List<TicketRecipient> Recipients { get; set; } = [];
+    /// <summary>true — на панели подпроектов сразу эти кнопки вместо одной кнопки проекта.</summary>
+    public bool RecipientsOnPanel { get; set; }
 }
 
-/// <summary>Кому можно адресовать тикет: роли и/или отдельные люди под одним названием.</summary>
+/// <summary>Кнопка подтикета: своё название и вид, свои ревьюверы (роли и/или люди), по желанию свой текст и анкета.</summary>
 public sealed class TicketRecipient
 {
-    /// <summary>Лимит пунктов в выпадающем списке Discord.</summary>
+    /// <summary>Discord: до 25 кнопок в сообщении (5 рядов по 5).</summary>
     public const int MaxRecipients = 25;
     public const int MaxName = 80;
 
@@ -53,6 +55,15 @@ public sealed class TicketRecipient
     public string Name { get; set; } = "";
     public List<ulong> RoleIds { get; set; } = [];
     public List<ulong> UserIds { get; set; } = [];
+    /// <summary>Эмодзи на кнопке (юникод или &lt;:name:id&gt;). null — 🎫.</summary>
+    public string? Emoji { get; set; }
+    /// <summary>Цвет кнопки: Blurple (по умолчанию) / Grey / Green / Red.</summary>
+    public string? Color { get; set; }
+    /// <summary>Свой текст в сообщении тикета. null — текст проекта.</summary>
+    public string? Text { get; set; }
+    /// <summary>true — своя анкета (<see cref="Questions"/>, пусто — без анкеты); false — анкета проекта.</summary>
+    public bool OwnForm { get; set; }
+    public List<TicketQuestion> Questions { get; set; } = [];
 }
 
 /// <summary>Вопрос анкеты проекта.</summary>

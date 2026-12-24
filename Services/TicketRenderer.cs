@@ -42,15 +42,24 @@ public static class TicketRenderer
         return new ComponentBuilder().WithSelectMenu(menu).Build();
     }
 
-    /// <summary>Кому адресовать тикет — меню перед анкетой / созданием.</summary>
-    public static MessageComponent RecipientPicker(ulong gid, TicketProject project)
+    /// <summary>Кнопки подтикетов проекта — выбор перед анкетой / созданием (эфемерно, после кнопки или пункта проекта).</summary>
+    public static MessageComponent RecipientPicker(TicketProject project)
     {
-        var menu = new SelectMenuBuilder()
-            .WithCustomId($"ticket:to:{project.Key}")
-            .WithPlaceholder(Tx.Get(gid, "ticket.recipientPlaceholder"));
-        foreach (var r in project.Recipients.Take(TicketRecipient.MaxRecipients)) menu.AddOption(r.Name, r.Id);
-        return new ComponentBuilder().WithSelectMenu(menu).Build();
+        var builder = new ComponentBuilder();
+        for (var i = 0; i < Math.Min(project.Recipients.Count, TicketRecipient.MaxRecipients); i++)
+            builder.WithButton(RecipientButton(project, project.Recipients[i], "ticket:to"), row: i / 5);
+        return builder.Build();
     }
+
+    /// <summary>Кнопка подтикета; prefix — ticket:to (эфемерный выбор) или ticket:opento (панель в канале).</summary>
+    public static ButtonBuilder RecipientButton(TicketProject project, TicketRecipient r, string prefix) => new ButtonBuilder()
+        .WithLabel(Tx.Clip(r.Name, 80))
+        .WithCustomId($"{prefix}:{project.Key}:{r.Id}")
+        .WithEmote(LfgProjectStore.ToEmote(r.Emoji) ?? new Emoji("🎫"))
+        .WithStyle(r.Color switch
+        {
+            "Grey" => ButtonStyle.Secondary, "Green" => ButtonStyle.Success, "Red" => ButtonStyle.Danger, _ => ButtonStyle.Primary
+        });
 
     // ---------- Сообщение внутри тикета ----------
     public const int MaxCustomTextLength = 4000;
@@ -100,9 +109,11 @@ public static class TicketRenderer
         }
         // Все embed вместе — не больше 6000 символов, иначе Discord отклонит сообщение (длинная анкета + длинный текст)
         var left = EmbedBuilder.MaxEmbedLength - embeds.Sum(e => e.Length);
-        if (!string.IsNullOrWhiteSpace(p?.CustomText) && left > 0)
+        // Свой текст кнопки подтикета — вместо текста проекта
+        var customText = p?.Recipients.Find(r => r.Id == t.Recipient?.Id)?.Text ?? p?.CustomText;
+        if (p is not null && !string.IsNullOrWhiteSpace(customText) && left > 0)
             embeds.Add(new EmbedBuilder()
-                .WithDescription(Clip(ApplyPlaceholders(p.CustomText, t, p), left))
+                .WithDescription(Clip(ApplyPlaceholders(customText, t, p), left))
                 .WithColor(Tx.Color(gid, "color.ticket.custom"))
                 .Build());
 
@@ -128,16 +139,17 @@ public static class TicketRenderer
     private static string Clip(string text, int max) =>
         string.IsNullOrWhiteSpace(text) ? "—" : text.Length <= max ? text : text[..(max - 1)] + "…";
 
-    /// <summary>Окно анкеты проекта (вопросы → поля q0..q4); recipientId — выбранный адресат, если он есть.</summary>
+    /// <summary>Окно анкеты проекта (вопросы → поля q0..q4); recipientId — выбранная кнопка подтикета, если есть.</summary>
     public static Modal FormModal(ulong gid, TicketProject p, string? recipientId = null)
     {
-        var title = Tx.Get(gid, "ticket.formTitle", ("project", p.Name));
+        var title = Tx.Get(gid, "ticket.formTitle", ("project", p.Recipients.Find(r => r.Id == recipientId)?.Name ?? p.Name));
         var modal = new ModalBuilder()
             .WithTitle(title.Length <= 45 ? title : title[..45])
             .WithCustomId(recipientId is null ? $"ticket:form:{p.Key}" : $"ticket:formto:{p.Key}:{recipientId}");
-        for (var i = 0; i < Math.Min(p.Questions.Count, TicketQuestion.MaxQuestions); i++)
+        var questions = TicketService.QuestionsOf(p, recipientId);
+        for (var i = 0; i < questions.Count; i++)
         {
-            var q = p.Questions[i];
+            var q = questions[i];
             modal.AddTextInput(q.Label, $"q{i}", q.Long ? TextInputStyle.Paragraph : TextInputStyle.Short,
                 placeholder: q.Placeholder, maxLength: Math.Clamp(q.MaxLength, 1, 4000), required: q.Required);
         }
@@ -168,13 +180,16 @@ public static class TicketRenderer
     public static string DisplayName(TicketProject? p) =>
         p is null ? "Project" : p.ParentKey is { } k && ParentName(k) is { } parent ? $"{parent} · {p.Name}" : p.Name;
 
-    /// <summary>Канал тикета: у подпроекта впереди основной проект — «where-winds-meet-pov-ник».</summary>
-    public static string TextChannelName(TicketProject p, IUser user) =>
-        Slug(p.ParentKey is { } k && ParentName(k) is { } parent ? $"{parent}-{p.Name}-{user.Username}" : $"{p.Name}-{user.Username}");
+    /// <summary>Имя тикета в ответах бота: «PoV · Nameless» (с кнопкой подтикета) или просто проект.</summary>
+    public static string TicketName(TicketProject p, TicketRecipient? r) => r is null ? p.Name : $"{p.Name} · {r.Name}";
 
-    public static string VoiceChannelName(TicketProject p, IGuildUser user)
+    /// <summary>Канал тикета: у подпроекта впереди основной проект — «where-winds-meet-pov-ник».</summary>
+    public static string TextChannelName(TicketProject p, IUser user, TicketRecipient? to = null) =>
+        Slug(p.ParentKey is { } k && ParentName(k) is { } parent ? $"{parent}-{p.Name}-{to?.Name}-{user.Username}" : $"{p.Name}-{to?.Name}-{user.Username}");
+
+    public static string VoiceChannelName(TicketProject p, IGuildUser user, TicketRecipient? to = null)
     {
-        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", DisplayName(p)), ("user", user.DisplayName));
+        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", to is null ? DisplayName(p) : $"{DisplayName(p)} · {to.Name}"), ("user", user.DisplayName));
         return name.Length <= 100 ? name : name[..100];
     }
 

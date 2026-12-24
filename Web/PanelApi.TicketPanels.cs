@@ -30,7 +30,9 @@ public static partial class PanelApi
             return Results.Ok(new
             {
                 panels = panels.Get(guildId).Select(p => TicketPanelDto(guild, p)),
-                types = tickets.GetProjects(guildId).Select(p => new { key = p.Key, name = p.Name, groupProjectKey = p.GroupProjectKey, parentKey = p.ParentKey }),
+                types = tickets.GetProjects(guildId).Select(p => new { key = p.Key, name = p.Name, groupProjectKey = p.GroupProjectKey, parentKey = p.ParentKey,
+                    // Кнопки подтикетов, если они стоят на панели вместо одной кнопки проекта
+                    buttons = p.RecipientsOnPanel ? p.Recipients.Select(r => new { name = r.Name, emoji = r.Emoji, color = r.Color ?? "Blurple" }) : [] }),
                 // Основные тикет-проекты — панель подпроектов собирается для одного из них
                 groups = tickets.GetProjects(guildId).Where(p => p.ParentKey is null).Select(p => new { key = p.Key, name = p.Name })
             });
@@ -55,6 +57,7 @@ public static partial class PanelApi
             var existing = tickets.GetProjects(guildId).Select(p => p.Key).ToHashSet();
             var keys = (body.TicketKeys ?? []).Where(existing.Contains).Distinct().ToList();
             if (keys.Count > TicketPanel.MaxTypes) return Error($"Up to {TicketPanel.MaxTypes} ticket types per panel (Discord: 25 buttons per message).");
+            if (service.CheckSize(guildId, panel.Title, keys) is { } tooMany) return Error(tooMany);
             if (body.Text is { Length: > 4096 }) return Error("The text is limited to 4096 characters.");
             panel.Title = string.IsNullOrWhiteSpace(body.Title) ? panel.Title : Tx.Clip(body.Title.Trim(), 256);
             panel.Text = string.IsNullOrWhiteSpace(body.Text) ? null : body.Text.Trim();

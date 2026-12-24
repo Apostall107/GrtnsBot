@@ -70,9 +70,13 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     [ComponentInteraction("ticket:open:*")]
     public Task OnPanelButton(string key) => OpenAsync(key, fromPanel: true);
 
-    /// <summary>Выбран адресат (эфемерное меню после выбора проекта).</summary>
-    [ComponentInteraction("ticket:to:*")]
-    public Task OnRecipientSelected(string key, string[] values) => OpenAsync(key, fromPanel: false, values[0]);
+    /// <summary>Кнопка подтикета в эфемерном выборе (после кнопки или пункта проекта).</summary>
+    [ComponentInteraction("ticket:to:*:*")]
+    public Task OnRecipientSelected(string key, string recipientId) => OpenAsync(key, fromPanel: false, recipientId);
+
+    /// <summary>Кнопка подтикета прямо на панели в канале.</summary>
+    [ComponentInteraction("ticket:opento:*:*")]
+    public Task OnPanelRecipientButton(string key, string recipientId) => OpenAsync(key, fromPanel: true, recipientId);
 
     private async Task OpenAsync(string key, bool fromPanel, string? recipientId = null)
     {
@@ -89,12 +93,6 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project) is { } open)
-        {
-            await RespondAsync(T("ticket.alreadyOpen", ("project", project.Name), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
-            return;
-        }
-
         // Все роли, которые выдаёт Approve, уже есть — тикет не нужен (для всех, включая владельца бота)
         if (TicketService.AlreadyHasRoles(project, (IGuildUser)Context.User) is { } hasRoles)
         {
@@ -102,19 +100,26 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        // Есть адресаты — сначала выбор, кому тикет
+        // Есть кнопки подтикетов — сначала выбор
         if (project.Recipients.Count > 0 && project.Recipients.All(r => r.Id != recipientId))
         {
             var pick = recipientId is null ? T("ticket.recipientPick", ("project", project.Name)) : T("ticket.recipientGone");
-            var picker = TicketRenderer.RecipientPicker(Context.Guild.Id, project);
+            var picker = TicketRenderer.RecipientPicker(project);
             if (fromPanel) await RespondAsync(pick, components: picker, ephemeral: true);
             else await Component.UpdateAsync(m => { m.Content = pick; m.Components = picker; });
             return;
         }
-        if (project.Recipients.Count == 0) recipientId = null; // адресатов убрали, пока меню было открыто
+        var recipient = project.Recipients.Find(r => r.Id == recipientId);
+        recipientId = recipient?.Id; // null — кнопок у проекта нет (или убрали, пока выбор был открыт)
+
+        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project, recipientId) is { } open)
+        {
+            await RespondAsync(T("ticket.alreadyOpen", ("project", TicketRenderer.TicketName(project, recipient)), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
+            return;
+        }
 
         // Анкета включена — сначала окно с вопросами, тикет создаётся после отправки
-        if (project.FormEnabled && project.Questions.Count > 0)
+        if (TicketService.QuestionsOf(project, recipientId).Count > 0)
         {
             await RespondWithModalAsync(TicketRenderer.FormModal(Context.Guild.Id, project, recipientId));
             return;
@@ -124,7 +129,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         {
             // Публичная панель: новый эфемерный ответ, сама панель не меняется
             await Component.DeferLoadingAsync(ephemeral: true);
-            var (t, err) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord");
+            var (t, err) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord", recipientId);
             await FollowupAsync(t is not null ? T("ticket.created", ("channel", $"<#{t.TextChannelId}>")) : $"❌ {err}", ephemeral: true);
             return;
         }
@@ -141,7 +146,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     [ModalInteraction("ticket:form:*")]
     public Task OnFormSubmitted(string projectKey, TicketFormModal modal) => SubmitFormAsync(projectKey, null);
 
-    /// <summary>Анкета тикета с выбранным адресатом.</summary>
+    /// <summary>Анкета тикета с выбранной кнопкой подтикета.</summary>
     [ModalInteraction("ticket:formto:*:*")]
     public Task OnFormToSubmitted(string projectKey, string recipientId, TicketFormModal modal) => SubmitFormAsync(projectKey, recipientId);
 
@@ -161,7 +166,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
 
         var data = ((SocketModal)Context.Interaction).Data.Components;
-        var answers = project.Questions.Take(TicketQuestion.MaxQuestions)
+        var answers = TicketService.QuestionsOf(project, recipientId)
             .Select((q, i) => new TicketAnswer
             {
                 Question = q.Label,

@@ -297,7 +297,7 @@ public sealed class AdminModule(
         {
             sb.AppendLine($"**{p.Name}** — {open.Count(t => t.ProjectKey == p.Key)} open");
             sb.AppendLine($"• Leadership: {Leadership(p)}");
-            if (p.Recipients.Count > 0) sb.AppendLine($"• Recipients: {Recipients(p)}");
+            if (p.Recipients.Count > 0) sb.AppendLine($"• Sub-ticket buttons: {Recipients(p)}");
             sb.AppendLine($"• Roles on approve: {Roles(p.MemberRoleIds)}");
             sb.AppendLine($"• Category: {Category(p.CategoryId)}");
         }
@@ -392,13 +392,13 @@ public sealed class AdminModule(
             .WithColor(Color.Orange)
             .WithDescription(
                 $"**Leadership** (see tickets, can Approve): {Leadership(p)}\n" +
-                (p.Recipients.Count > 0 ? $"**Recipients** (see only tickets addressed to them): {Recipients(p)}\n" : "") +
+                (p.Recipients.Count > 0 ? $"**Sub-ticket buttons** (their reviewers see only their tickets): {Recipients(p)}\n" : "") +
                 $"**Roles on approve:** {Roles(p.MemberRoleIds)}\n" +
                 $"**Category:** {Category(p.CategoryId)}\n" +
                 $"**Open tickets:** {open}\n\n" +
                 "**Ticket text** — shown in every ticket under the system info, above the buttons:\n" +
                 (string.IsNullOrWhiteSpace(p.CustomText) ? "*not set*" : Quote(p.CustomText)) + "\n\n" +
-                "-# Change the lists with the menus below — the selection replaces the current list. Separate people and recipients are set on the site.")
+                "-# Change the lists with the menus below — the selection replaces the current list. Separate people and sub-ticket buttons are set on the site.")
             .Build();
 
         var category = new SelectMenuBuilder()

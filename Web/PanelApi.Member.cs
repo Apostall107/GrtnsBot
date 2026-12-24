@@ -769,7 +769,7 @@ public static partial class PanelApi
                     p.ParentKey is { } pk ? tickets.FindProject(guildId, pk) : null)))
                 .Select(p =>
             {
-                var open = tickets.FindOpenTicket(guildId, me, p.Key);
+                var open = p.Recipients.Count > 0 ? null : tickets.FindOpenTicket(guildId, me, p.Key);
                 var group = lfgProjects.Find(guildId, p.GroupProjectKey);
                 return new
                 {
@@ -779,13 +779,15 @@ public static partial class PanelApi
                     hasRoles = member is not null && TicketService.AlreadyHasRoles(p, member) is not null,
                     openTicketUrl = open is not null && guild.GetTextChannel(open.TextChannelId) is not null
                         ? $"https://discord.com/channels/{guildId}/{open.TextChannelId}" : null,
-                    recipients = p.Recipients.Select(r => new { id = r.Id, name = r.Name }),
-                    questions = p.FormEnabled
-                        ? p.Questions.Take(TicketQuestion.MaxQuestions).Select(q => new
-                        {
-                            id = q.Id, label = q.Label, placeholder = q.Placeholder, @long = q.Long, required = q.Required, maxLength = q.MaxLength, birthday = q.Birthday
-                        })
-                        : null
+                    // Кнопки подтикетов: у каждой свой открытый тикет и, если задана, своя анкета
+                    recipients = p.Recipients.Select(r => new
+                    {
+                        id = r.Id, name = r.Name,
+                        openTicketUrl = tickets.FindOpenTicket(guildId, me, p.Key, r.Id) is { } mine && guild.GetTextChannel(mine.TextChannelId) is not null
+                            ? $"https://discord.com/channels/{guildId}/{mine.TextChannelId}" : null,
+                        questions = TicketService.QuestionsOf(p, r.Id).Select(QuestionDto)
+                    }),
+                    questions = TicketService.QuestionsOf(p, null) is { Count: > 0 } form ? form.Select(QuestionDto) : null
                 };
             }));
         });
@@ -803,13 +805,11 @@ public static partial class PanelApi
             if (TicketService.AlreadyHasRoles(project, member) is not null)
                 return Error($"You already have all the roles of {project.Name} — no need to open a ticket.");
 
-            var answers = project.FormEnabled
-                ? project.Questions.Take(TicketQuestion.MaxQuestions).Select(q => new TicketAnswer
-                {
-                    Question = q.Label,
-                    Answer = body.Answers is not null && body.Answers.TryGetValue(q.Id, out var a) ? a ?? "" : ""
-                }).ToList()
-                : new List<TicketAnswer>();
+            var answers = TicketService.QuestionsOf(project, body.RecipientId).Select(q => new TicketAnswer
+            {
+                Question = q.Label,
+                Answer = body.Answers is not null && body.Answers.TryGetValue(q.Id, out var a) ? a ?? "" : ""
+            }).ToList();
 
             var (ticket, error) = await service.CreateAsync(guild, member, project, answers, "web", body.RecipientId);
             return ticket is null
