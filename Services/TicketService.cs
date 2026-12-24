@@ -80,6 +80,7 @@ public sealed class TicketService(
     AuditLog audit,
     UserDmStore prefs,
     BirthdayStore birthdays,
+    TicketMessageService messages,
     ILogger<TicketService> logger)
 {
     // Защита от двойного клика: пока создаётся тикет, второй не создаём
@@ -206,13 +207,15 @@ public sealed class TicketService(
             store.AddTicket(ticket);
             audit.Add(guild.Id, user.Id, user.DisplayName, source, "tickets", "Opened ticket", project.Name);
 
-            var (embeds, comps) = TicketRenderer.TicketMessage(ticket, project);
-            string? pings = Tx.Get(guild.Id, "ticket.msg.pings", ("applicant", $"<@{user.Id}>"),
-                ("leadership", string.Join(" ", project.StaffRoleIds.Select(r => $"<@&{r}>").Concat(project.StaffUserIds.Select(u => $"<@{u}>")))));
-            if (string.IsNullOrWhiteSpace(pings)) pings = null;
-            var message = await text.SendMessageAsync(pings, embeds: embeds, components: comps,
-                allowedMentions: new AllowedMentions { UserIds = [user.Id, .. project.StaffUserIds], RoleIds = project.StaffRoleIds.ToList() });
-            store.UpdateTicket(ticket.Id, t => t.MessageId = message.Id);
+            try
+            {
+                await messages.PostAsync(text, ticket, project);
+            }
+            catch (Exception ex)
+            {
+                // Каналы и тикет уже есть — сообщение с кнопками допостит TicketAutoCloseService
+                logger.LogWarning(ex, "Ticket {TicketId} is created, but its message was not posted", ticket.Id);
+            }
             return (ticket, null);
         }
         catch (Discord.Net.HttpException ex)
@@ -390,11 +393,13 @@ public sealed class TicketService(
 /// <summary>
 /// Раз в час: тикеты проектов с авто-закрытием. Без сообщений N дней — предупреждение,
 /// ещё сутки без сообщений после него — тикет закрывается (в архив как auto-closed).
+/// Также (и вскоре после запуска) допостит сообщение с кнопками в тикеты, где оно не отправилось.
 /// </summary>
 public sealed class TicketAutoCloseService(
     DiscordSocketClient client,
     TicketStore store,
     TicketService tickets,
+    TicketMessageService messages,
     AuditLog audit,
     ILogger<TicketAutoCloseService> logger) : BackgroundService
 {
@@ -405,8 +410,13 @@ public sealed class TicketAutoCloseService(
         using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
         try
         {
+            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            await GuildCache.WaitAllAsync(client, TimeSpan.FromMinutes(2));
+            await RepairMessagesAsync();
+
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                await RepairMessagesAsync();
                 foreach (var guild in client.Guilds.Where(GuildCache.Loaded))
                 foreach (var ticket in store.GetTickets(guild.Id))
                 {
@@ -424,6 +434,22 @@ public sealed class TicketAutoCloseService(
         catch (OperationCanceledException)
         {
             // остановка бота
+        }
+    }
+
+    private async Task RepairMessagesAsync()
+    {
+        foreach (var guild in client.Guilds.Where(GuildCache.Loaded))
+        foreach (var ticket in store.GetTickets(guild.Id).Where(t => t.MessageId is null))
+        {
+            try
+            {
+                await messages.RepairAsync(guild, ticket);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to post the missing message of ticket {Id}", ticket.Id);
+            }
         }
     }
 

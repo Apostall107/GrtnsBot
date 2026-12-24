@@ -85,9 +85,11 @@ public static class TicketRenderer
                 form.AddField(Clip(a.Question, 256), Clip(a.Answer, 1024));
             embeds.Add(form.Build());
         }
-        if (!string.IsNullOrWhiteSpace(p?.CustomText))
+        // Все embed вместе — не больше 6000 символов, иначе Discord отклонит сообщение (длинная анкета + длинный текст)
+        var left = EmbedBuilder.MaxEmbedLength - embeds.Sum(e => e.Length);
+        if (!string.IsNullOrWhiteSpace(p?.CustomText) && left > 0)
             embeds.Add(new EmbedBuilder()
-                .WithDescription(ApplyPlaceholders(p.CustomText, t, p))
+                .WithDescription(Clip(ApplyPlaceholders(p.CustomText, t, p), left))
                 .WithColor(Tx.Color(gid, "color.ticket.custom"))
                 .Build());
 
