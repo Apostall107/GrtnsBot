@@ -11,7 +11,10 @@ namespace LfgBot.Web;
 /// <summary>Панели подпроектов: отдельные сообщения с кнопками тикет-систем одного проекта.</summary>
 public static partial class PanelApi
 {
-    public sealed record TicketPanelBody(string? Title, string? Text, string? Color, string? ProjectKey, List<string>? TicketKeys);
+    public sealed record TicketPanelBody(string? Title, string? Text, string? Color, string? ProjectKey, List<string>? TicketKeys,
+        Dictionary<string, PanelButtonsBody>? Buttons = null);
+    /// <summary>Кнопки подтикетов одного подпроекта, изменённые в окне панели.</summary>
+    public sealed record PanelButtonsBody(List<RecipientBody>? Recipients, bool OnPanel);
 
     private static object TicketPanelDto(SocketGuild? guild, TicketPanel p) => new
     {
@@ -26,11 +29,12 @@ public static partial class PanelApi
         g.MapGet("/panels", (ulong guildId, DiscordSocketClient client, TicketStore tickets,
             [FromServices] TicketPanelStore panels, [FromServices] LfgProjectStore lfgProjects) =>
         {
-            var guild = client.GetGuild(guildId);
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             return Results.Ok(new
             {
                 panels = panels.Get(guildId).Select(p => TicketPanelDto(guild, p)),
                 types = tickets.GetProjects(guildId).Select(p => new { key = p.Key, name = p.Name, groupProjectKey = p.GroupProjectKey, parentKey = p.ParentKey,
+                    recipients = p.Recipients.Select(r => RecipientDto(guild, r)), recipientsOnPanel = p.RecipientsOnPanel,
                     // Кнопки подтикетов, если они стоят на панели вместо одной кнопки проекта
                     buttons = p.RecipientsOnPanel ? p.Recipients.Select(r => new { name = r.Name, emoji = r.Emoji, color = r.Color ?? "Blurple" }) : [] }),
                 // Основные тикет-проекты — панель подпроектов собирается для одного из них
@@ -51,21 +55,43 @@ public static partial class PanelApi
         });
 
         g.MapPut("/panels/{id}", async (ulong guildId, string id, TicketPanelBody body, DiscordSocketClient client, TicketStore tickets,
-            [FromServices] TicketPanelStore panels, [FromServices] TicketPanelService service) =>
+            TicketMessageService ticketMessages, [FromServices] TicketPanelStore panels, [FromServices] TicketPanelService service) =>
         {
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             if (panels.Find(id) is not { } panel || panel.GuildId != guildId) return Error("This panel no longer exists.");
             var existing = tickets.GetProjects(guildId).Select(p => p.Key).ToHashSet();
             var keys = (body.TicketKeys ?? []).Where(existing.Contains).Distinct().ToList();
             if (keys.Count > TicketPanel.MaxTypes) return Error($"Up to {TicketPanel.MaxTypes} ticket types per panel (Discord: 25 buttons per message).");
-            if (service.CheckSize(guildId, panel.Title, keys) is { } tooMany) return Error(tooMany);
             if (body.Text is { Length: > 4096 }) return Error("The text is limited to 4096 characters.");
+            // Кнопки подтикетов из этого же окна: сначала проверить всё, потом сохранять
+            var changed = new List<TicketProject>();
+            foreach (var (key, edit) in body.Buttons ?? [])
+            {
+                if (tickets.FindProject(guildId, key) is not { } type) continue;
+                var (recipients, buttonError) = ParseRecipients(guild, type, edit.Recipients ?? []);
+                if (recipients is null) return Error($"{type.Name}: {buttonError}");
+                changed.Add(new TicketProject { Key = key, Name = type.Name, Recipients = recipients, RecipientsOnPanel = edit.OnPanel });
+            }
+            if ((service.CheckSize(guildId, panel.Title, keys, [.. changed]) ?? service.CheckPanels(guildId, [.. changed], id)) is { } tooMany)
+                return Error(tooMany);
             panel.Title = string.IsNullOrWhiteSpace(body.Title) ? panel.Title : Tx.Clip(body.Title.Trim(), 256);
             panel.Text = string.IsNullOrWhiteSpace(body.Text) ? null : body.Text.Trim();
             panel.Color = string.IsNullOrWhiteSpace(body.Color) ? null : body.Color.Trim();
             panel.ProjectKey = string.IsNullOrWhiteSpace(body.ProjectKey) ? null : body.ProjectKey;
             panel.TicketKeys = keys;
             if (panels.Save(panel) is { } error) return Error(error);
-            await service.RefreshAsync(panel); // уже опубликована — сообщение обновится на месте
+            var othersToo = false;
+            foreach (var c in changed)
+            {
+                var type = tickets.FindProject(guildId, c.Key)!;
+                othersToo |= PanelLook(type) != PanelLook(c);
+                var textChanged = ButtonTextsChanged(type, c.Recipients);
+                tickets.UpdateProject(guildId, c.Key, p => { p.Recipients = c.Recipients; p.RecipientsOnPanel = c.RecipientsOnPanel; });
+                if (textChanged) await ticketMessages.RefreshProjectAsync(guildId, c.Key);
+            }
+            // Уже опубликована — сообщение обновится на месте; кнопки подпроекта могут стоять и на других панелях
+            if (othersToo) await service.RefreshAllAsync(guildId);
+            else await service.RefreshAsync(panel);
             return Results.Ok(TicketPanelDto(client.GetGuild(guildId), panels.Find(id)!));
         });
 

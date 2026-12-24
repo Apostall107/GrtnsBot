@@ -484,7 +484,7 @@ function pickRolesDialog(title, exclude = [], pool = state.roles, fullPool = nul
     list.addEventListener("change", () => { count.textContent = `${items.filter(x => x.cb.checked).length} selected`; });
     let result = null;
     const ok = h("button", { class: "btn", onclick: () => { result = items.filter(x => x.cb.checked).map(x => x.r); d.close(); } }, "➕ Add selected");
-    d.replaceChildren(h("h2", {}, title), search, toggle, list,
+    d.replaceChildren(h("h2", {}, title), search, toggle || "", list,
       h("div", { class: "actions" }, count, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
     d.onclose = () => resolve(result && result.length ? result : null);
     d.showModal();
@@ -5565,11 +5565,19 @@ async function ticketPanelsSection(main, scope = null) {
 
 function ticketPanelEditor(p, d, reload) {
   const dlg = dialog();
-  dlg.classList.add("xwide");
-  dlg.onclose = () => dlg.classList.remove("xwide");
+  dlg.classList.add("xwide", "panel-editor");
+  dlg.onclose = () => dlg.classList.remove("xwide", "panel-editor");
   const v = { title: p.title, text: p.text || "", color: p.color || null, projectKey: p.projectKey || "", ticketKeys: [...(p.ticketKeys || [])] };
   const preview = h("div", { class: "dc-frame" });
-  const update = () => preview.replaceChildren(ticketPanelPreview({ ...v, color: color.value() }, d.types));
+  // Кнопки — из открытых редакторов (ещё не сохранённые правки видны сразу)
+  const liveTypes = () => d.types.map(t => {
+    const x = editors.get(t.key);
+    return x ? { ...t, buttons: x.ed.onPanel() ? x.ed.value().map(b => ({ ...b, name: b.name || "New button" })) : [] } : t;
+  });
+  const update = () => {
+    for (const x of editors.values()) { const n = x.ed.value().length; x.count.textContent = n ? `(${n})` : "— none yet, add your own"; }
+    preview.replaceChildren(ticketPanelPreview({ ...v, color: color.value() }, liveTypes()));
+  };
   const title = h("input", { maxlength: "256", value: v.title, style: "width:100%" });
   title.addEventListener("input", () => { v.title = title.value; update(); });
   const text = h("textarea", { maxlength: "4096", rows: "5", placeholder: "Text above the buttons — what each ticket is for, who can apply", style: "width:100%" });
@@ -5580,6 +5588,20 @@ function ticketPanelEditor(p, d, reload) {
   if (v.projectKey && !d.groups.some(g => g.key === v.projectKey)) v.projectKey = "";
   proj.value = v.projectKey;
   const list = h("div", { class: "check-list" });
+  const buttonsBox = h("div", { class: "panel-buttons-box" });
+  // Кнопки подтикетов каждого подпроекта — правятся прямо здесь; редактор живёт, пока открыто окно
+  const editors = new Map();
+  const editorOf = t => {
+    if (editors.has(t.key)) return editors.get(t.key);
+    const ed = recipientEditor(t, () => update(), true);
+    const count = h("span", { class: "muted small" });
+    const x = { ed, base: "", snap: () => JSON.stringify([ed.value(), ed.onPanel()]), count };
+    x.base = x.snap();
+    x.el = h("details", { class: "panel-buttons", open: ed.value().length > 0 },
+      h("summary", {}, `Buttons of ${t.name} `, count), ed.el);
+    editors.set(t.key, x);
+    return x;
+  };
   const draw = () => {
     // выбранные — в порядке кнопок, затем остальные системы этого проекта
     const pool = d.types.filter(t => v.projectKey ? t.parentKey === v.projectKey || v.ticketKeys.includes(t.key) : true);
@@ -5598,6 +5620,7 @@ function ticketPanelEditor(p, d, reload) {
         on ? h("button", { class: "btn ghost sm", type: "button", title: "Up", onclick: () => move(-1) }, icon("chevron-up", 14)) : null,
         on ? h("button", { class: "btn ghost sm", type: "button", title: "Down", onclick: () => move(1) }, icon("chevron-down", 14)) : null);
     }) : [h("p", { class: "muted small" }, v.projectKey ? "No sub-projects in this project yet — create one with the button below." : "No ticket types yet.")]));
+    buttonsBox.replaceChildren(...ordered.filter(t => v.ticketKeys.includes(t.key)).map(t => editorOf(t).el));
   };
   // Новый тип тикета прямо отсюда: сразу в проекте панели и сразу отмечен
   const newType = h("button", { class: "btn secondary sm", type: "button" }, icon("plus", 14), "New sub-project");
@@ -5628,9 +5651,12 @@ function ticketPanelEditor(p, d, reload) {
   });
   proj.addEventListener("change", () => { v.projectKey = proj.value; draw(); });
   draw(); update();
+  for (const ev of ["input", "change"]) buttonsBox.addEventListener(ev, update);
   const save = h("button", { class: "btn" }, icon("check", 15), "Save");
   save.addEventListener("click", async () => {
-    if (await act(save, () => gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys }),
+    const buttons = {};
+    for (const [key, x] of editors) if (v.ticketKeys.includes(key) && x.snap() !== x.base) buttons[key] = { recipients: x.ed.value(), onPanel: x.ed.onPanel() };
+    if (await act(save, () => gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys, buttons }),
       p.jumpUrl ? "Saved — the posted panel is updated." : "Saved.") !== undefined) { dlg.close(); reload(); }
   });
   dlg.replaceChildren(h("h2", {}, "Sub-project panel"),
@@ -5640,9 +5666,10 @@ function ticketPanelEditor(p, d, reload) {
         h("div", { class: "field" }, h("label", {}, "Text"), text),
         h("div", { class: "field" }, h("label", {}, "Color"), color.el),
         h("div", { class: "field" }, h("label", {}, "Main project"), proj),
-        h("div", { class: "field" }, h("label", {}, "Sub-projects — one button each, up to 25"), list,
+        h("div", { class: "field" }, h("label", {}, "Sub-projects on the panel"), list,
           h("div", { class: "row", style: "gap:8px;margin-top:8px;flex-wrap:wrap" }, newType,
-            h("span", { class: "muted small" }, "A sub-project is a kind of application inside the main project (GvG application, POV review…) — also a tab inside the project on the Tickets page.")))),
+            h("span", { class: "muted small" }, "A sub-project is a kind of application inside the main project (GvG application, POV review…) — also a tab inside the project on the Tickets page."))),
+        h("div", { class: "field" }, fieldLabel("Buttons and their reviewers", "Add your own buttons to a sub-project and choose who gets the tickets of each one. The same person can be on several buttons. Up to 25 buttons on the panel."), buttonsBox)),
       h("div", { class: "editor-preview" }, h("h3", {}, "Preview"), preview,
         h("p", { class: "muted small" }, "Access is checked when a member clicks: each ticket type's “Who can open”, or its project's roles."))),
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => dlg.close() }, "Cancel"), save));
@@ -6004,8 +6031,9 @@ function projectCard(p, mains = [], hasChildren = false) {
 /**
  * Кнопки подтикетов проекта: название, эмодзи, цвет, ревьюверы (роли и/или люди), по желанию свой текст и анкета.
  * Заявитель выбирает кнопку; её тикеты видят только её ревьюверы и руководство проекта.
+ * inPanel — в окне панели: первая добавленная кнопка сразу включает показ кнопок на панели.
  */
-function recipientEditor(p, onChange) {
+function recipientEditor(p, onChange, inPanel = false) {
   let emojis = [];
   const make = r => {
     const name = h("input", { maxlength: "80", placeholder: "Button text", value: r.name || "", style: "flex:1 1 180px;min-width:0", "aria-label": "Button text" });
@@ -6027,11 +6055,12 @@ function recipientEditor(p, onChange) {
     item.drawEmoji();
     return item;
   };
+  let ready = false; // первая отрисовка — ещё не правка
   const items = (p.recipients || []).map(make);
   gApi("GET", "/tickets/emojis").then(list => { emojis = list; items.forEach(r => r.drawEmoji()); }).catch(() => { /* unicode only */ });
   const list = h("div", {});
   const add = h("button", { class: "btn secondary", type: "button" }, "➕ Add button");
-  const onPanel = toggle(!!p.recipientsOnPanel, "Show these buttons right on the sub-project panel instead of the single project button");
+  const onPanel = toggle(!!p.recipientsOnPanel, inPanel ? "Show these buttons on the panel (off — one button, these open after the click)" : "Show these buttons right on the sub-project panel instead of the single project button");
   const draw = () => {
     list.replaceChildren(...items.map((r, i) => h("div", { class: "recipient-row" },
       h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:nowrap" }, r.name,
@@ -6044,9 +6073,11 @@ function recipientEditor(p, onChange) {
       r.more)));
     add.disabled = items.length >= 25;
     onPanel.el.style.display = items.length ? "" : "none";
+    if (ready) onChange();
   };
-  add.addEventListener("click", () => { const r = make({}); items.push(r); draw(); r.name.focus(); });
+  add.addEventListener("click", () => { const r = make({}); items.push(r); if (inPanel && items.length === 1) onPanel.cb.checked = true; draw(); r.name.focus(); });
   draw();
+  ready = true;
   return {
     el: h("div", { class: "field" },
       fieldLabel("Sub-ticket buttons", "Empty — no choice, every ticket goes to the leadership. Reviewer changes apply to new tickets."),
