@@ -7,12 +7,12 @@ using Microsoft.Extensions.Logging;
 namespace LfgBot.Services;
 
 /// <summary>
-/// Sticky-панели (галочка в Panels &amp; posts / Role panels): когда в канале появились новые сообщения, панель
+/// Sticky-панели (галочка в Panels &amp; posts / Role panels / панелях подпроектов тикетов): когда в канале появились новые сообщения, панель
 /// публикуется заново внизу, старая удаляется. Чтобы не спамить, перепубликация — после 15 секунд тишины в канале
 /// (но не позже чем через минуту после первого нового сообщения).
 /// </summary>
 public sealed class StickyPanelService(DiscordSocketClient client, PanelTextStore texts, PanelService panels, CommunityStore community,
-    CommunityService roles, ILogger<StickyPanelService> logger) : BackgroundService
+    CommunityService roles, TicketPanelStore ticketPanels, TicketPanelService tickets, ILogger<StickyPanelService> logger) : BackgroundService
 {
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
@@ -38,6 +38,7 @@ public sealed class StickyPanelService(DiscordSocketClient client, PanelTextStor
 
     private bool HasSticky(SocketTextChannel channel) =>
         texts.StickyIn(channel.Guild.Id, channel.Id).Count > 0 ||
+        ticketPanels.StickyIn(channel.Guild.Id, channel.Id).Count > 0 ||
         community.GetPanels(channel.Guild.Id).Any(p => p.Sticky && p.ChannelId == channel.Id && p.MessageId is not null);
 
     /// <summary>Отложить перепубликацию: каждое новое сообщение сдвигает её, но не дальше MaxWait от первого.</summary>
@@ -79,7 +80,9 @@ public sealed class StickyPanelService(DiscordSocketClient client, PanelTextStor
             var guildId = channel.Guild.Id;
             var modulePanels = texts.StickyIn(guildId, channel.Id);
             var rolePanels = community.GetPanels(guildId).Where(p => p.Sticky && p.ChannelId == channel.Id && p.MessageId is not null).ToList();
-            var stickyIds = modulePanels.Select(x => x.MessageId).Concat(rolePanels.Select(p => p.MessageId!.Value)).ToHashSet();
+            var projectPanels = ticketPanels.StickyIn(guildId, channel.Id);
+            var stickyIds = modulePanels.Select(x => x.MessageId).Concat(rolePanels.Select(p => p.MessageId!.Value))
+                .Concat(projectPanels.Select(p => p.MessageId!.Value)).ToHashSet();
             if (stickyIds.Count == 0) return;
 
             // Уже внизу (последние сообщения канала — sticky-панели) — ничего не делать
@@ -104,6 +107,10 @@ public sealed class StickyPanelService(DiscordSocketClient client, PanelTextStor
             foreach (var panel in rolePanels)
                 if (await roles.PostAsync(panel, channel.Id) is { } error)
                     logger.LogWarning("Sticky role panel {Panel} in #{Channel}: {Error}", panel.Id, channel.Name, error);
+
+            foreach (var panel in projectPanels)
+                if (await tickets.PostAsync(panel, channel.Id) is { } error)
+                    logger.LogWarning("Sticky ticket panel {Panel} in #{Channel}: {Error}", panel.Id, channel.Name, error);
         }
         catch (Exception ex)
         {

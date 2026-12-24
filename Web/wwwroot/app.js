@@ -5574,6 +5574,17 @@ async function ticketPanelsSection(main, scope = null) {
               : h("span", { class: "chip warn" }, "not posted")),
           h("div", { class: "dc-frame compact" }, ticketPanelPreview(p, d.types)),
           p.ticketKeys.length ? null : h("p", { class: "error-text small" }, "No sub-projects on it yet — Edit and pick them."),
+          p.jumpUrl ? (() => {
+            const sticky = h("input", { type: "checkbox", class: "switch", checked: !!p.sticky, "aria-label": "Keep at the bottom" });
+            sticky.addEventListener("change", async () => {
+              const on = sticky.checked;
+              if (await act(null, () => gApi("PUT", `/tickets/panels/${p.id}/sticky`, { sticky: on }),
+                on ? "📌 Sticky: the panel stays at the bottom of the channel." : "Sticky off.") !== undefined) p.sticky = on;
+              else sticky.checked = !on;
+            });
+            return h("label", { class: "row", style: "gap:6px;margin-top:8px", title: "After new messages in the channel the bot posts the panel again at the bottom (15 s of silence, at most a minute)" },
+              sticky, "📌 Keep at the bottom of the channel");
+          })() : null,
           h("div", { class: "row", style: "margin-top:10px;gap:8px" }, ch, post, h("span", { class: "spacer" }),
             h("button", { class: p.jumpUrl ? "btn" : "btn secondary", onclick: () => ticketPanelEditor(p, d, load) }, icon("pencil", 15), "Edit"), more));
       })) : h("div", { class: "card" }, emptyState("layers", "No panels yet", `Create one, tick the sub-projects and post it in ${proj ? proj.name + "'s" : "the project's"} channel.`)));
@@ -5671,6 +5682,7 @@ function ticketPanelEditor(p, d, reload) {
   draw(); update();
   const problem = h("span", { class: "error-text", role: "alert", style: "margin-right:auto" });
   for (const ev of ["input", "change"]) buttonsBox.addEventListener(ev, update);
+  const sticky = h("input", { type: "checkbox", class: "switch", checked: !!p.sticky, "aria-label": "Keep at the bottom" });
   const save = h("button", { class: "btn" }, icon("check", 15), "Save");
   save.addEventListener("click", async () => {
     // Незаполненная кнопка — причина прямо в её строке и рядом с Save
@@ -5679,7 +5691,7 @@ function ticketPanelEditor(p, d, reload) {
     if (bad) return;
     const buttons = {};
     for (const [key, x] of editors) if (v.ticketKeys.includes(key) && x.snap() !== x.base) buttons[key] = { recipients: x.ed.value(), onPanel: x.ed.onPanel() };
-    if (await act(save, () => gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys, buttons }),
+    if (await act(save, () => gApi("PUT", `/tickets/panels/${p.id}`, { title: title.value, text: text.value, color: color.value(), projectKey: v.projectKey || null, ticketKeys: v.ticketKeys, buttons, sticky: sticky.checked }),
       p.jumpUrl ? "Saved — the posted panel is updated." : "Saved.") !== undefined) { dlg.close(); reload(); }
   });
   dlg.replaceChildren(h("h2", {}, "Sub-project panel"),
@@ -5688,6 +5700,8 @@ function ticketPanelEditor(p, d, reload) {
         h("div", { class: "field" }, h("label", {}, "Title"), title),
         h("div", { class: "field" }, h("label", {}, "Text"), text),
         h("div", { class: "field" }, h("label", {}, "Color"), color.el),
+        h("div", { class: "field" }, h("label", { class: "row", style: "gap:6px", title: "After new messages in the channel the bot posts the panel again at the bottom (15 s of silence, at most a minute)" },
+          sticky, "📌 Keep at the bottom of the channel")),
         h("div", { class: "field" }, h("label", {}, "Main project"), proj),
         h("div", { class: "field" }, h("label", {}, "Sub-projects on the panel"), list,
           h("div", { class: "row", style: "gap:8px;margin-top:8px;flex-wrap:wrap" }, newType,

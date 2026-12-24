@@ -62,6 +62,24 @@ public sealed class TicketPanelStore
         }
     }
 
+    /// <summary>Держать панель внизу канала (sticky).</summary>
+    public bool SetSticky(string id, bool sticky)
+    {
+        lock (_lock)
+        {
+            if (_data.Find(p => p.Id == id) is not { } p) return false;
+            p.Sticky = sticky;
+            Save();
+            return true;
+        }
+    }
+
+    /// <summary>Опубликованные sticky-панели сервера в канале.</summary>
+    public IReadOnlyList<TicketPanel> StickyIn(ulong guildId, ulong channelId)
+    {
+        lock (_lock) return _data.Where(p => p.Sticky && p.GuildId == guildId && p.ChannelId == channelId && p.MessageId is not null).Select(Clone).ToList();
+    }
+
     private static TicketPanel Clone(TicketPanel p) => JsonSerializer.Deserialize<TicketPanel>(JsonSerializer.Serialize(p))!;
 
     private void Save()
