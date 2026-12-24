@@ -412,6 +412,20 @@ public static partial class PanelApi
         id = q.Id, label = q.Label, placeholder = q.Placeholder, @long = q.Long, required = q.Required, maxLength = q.MaxLength, birthday = q.Birthday
     };
 
+    private static object RecipientDto(SocketGuild guild, TicketRecipient r) => new
+    {
+        id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
+        emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto)
+    };
+
+    /// <summary>Что из тикет-проекта видно на опубликованных панелях (изменилось — панели перерисовать).</summary>
+    private static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
+        ? "\n" + string.Join("\n", p.Recipients.Select(r => $"{r.Id}|{r.Name}|{r.Emoji}|{r.Color}")) : "");
+
+    /// <summary>Поменялся ли свой текст у существующих кнопок (тогда перерисовать открытые тикеты).</summary>
+    private static bool ButtonTextsChanged(TicketProject existing, List<TicketRecipient> updated) =>
+        existing.Recipients.Any(o => updated.Find(r => r.Id == o.Id)?.Text != o.Text);
+
     /// <summary>Анкета из формы: до 5 вопросов (лимит окна Discord), подпись до 45 символов.</summary>
     private static (List<TicketQuestion>? Questions, string? Error) ParseQuestions(List<QuestionBody> body)
     {
@@ -495,11 +509,7 @@ public static partial class PanelApi
                 staffRoles = p.StaffRoleIds.Select(id => Role(guild, id)),
                 staffUsers = p.StaffUserIds.Select(id => Member(guild, id)),
                 openUsers = p.OpenUserIds.Select(id => Member(guild, id)),
-                recipients = p.Recipients.Select(r => new
-                {
-                    id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
-                    emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto)
-                }),
+                recipients = p.Recipients.Select(r => RecipientDto(guild, r)),
                 recipientsOnPanel = p.RecipientsOnPanel,
                 memberRoles = p.MemberRoleIds.Select(id => Role(guild, id)),
                 openRoles = p.OpenRoleIds.Select(id => Role(guild, id)),
@@ -575,7 +585,7 @@ public static partial class PanelApi
                 if (buttonError is not null) return Error(buttonError);
             }
             var onPanel = body.RecipientsOnPanel ?? existing.RecipientsOnPanel;
-            if (ticketPanels.CheckPanels(guildId, new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }) is { } tooMany)
+            if (ticketPanels.CheckPanels(guildId, [new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }]) is { } tooMany)
                 return Error(tooMany);
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
             if (body.AutoCloseDays is < 2 or > 90) return Error("Auto-close: 2–90 days (empty = off).");
@@ -585,10 +595,8 @@ public static partial class PanelApi
                 return Error($"Project \"{newName}\" already exists.");
 
             var textChanged = text != existing.CustomText || newName != existing.Name ||
-                (recipients is not null && existing.Recipients.Any(o => recipients.Find(r => r.Id == o.Id)?.Text != o.Text));
-            // Что из проекта видно на опубликованных панелях (existing меняется при сохранении)
-            static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
-                ? "\n" + string.Join("\n", p.Recipients.Select(r => $"{r.Id}|{r.Name}|{r.Emoji}|{r.Color}")) : "");
+                (recipients is not null && ButtonTextsChanged(existing, recipients));
+            // existing меняется при сохранении — вид панелей запомнить до него
             var panelBefore = PanelLook(existing);
             tickets.UpdateProject(guildId, key, p =>
             {

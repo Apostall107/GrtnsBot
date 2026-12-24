@@ -33,20 +33,21 @@ public sealed class TicketPanelService(DiscordSocketClient client, TicketPanelSt
         : [new ButtonBuilder(Tx.Clip(p.Name, 80), $"ticket:open:{p.Key}", ButtonStyle.Primary, emote: new Emoji("🎫"))];
 
     /// <summary>
-    /// Поместятся ли кнопки панели с такими тикет-системами (лимит Discord — 25). changed — ещё не сохранённая версия одной из них.
+    /// Поместятся ли кнопки панели с такими тикет-системами (лимит Discord — 25). changed — ещё не сохранённые версии некоторых из них.
     /// null — да, иначе текст ошибки.
     /// </summary>
-    public string? CheckSize(ulong guildId, string title, IEnumerable<string> keys, TicketProject? changed = null)
+    public string? CheckSize(ulong guildId, string title, IEnumerable<string> keys, params TicketProject[] changed)
     {
         var all = tickets.GetProjects(guildId);
-        var count = keys.Select(k => k == changed?.Key ? changed : all.FirstOrDefault(p => p.Key == k)).OfType<TicketProject>()
+        var count = keys.Select(k => changed.FirstOrDefault(p => p.Key == k) ?? all.FirstOrDefault(p => p.Key == k)).OfType<TicketProject>()
             .Sum(p => p.RecipientsOnPanel && p.Recipients.Count > 0 ? p.Recipients.Count : 1);
         return count <= TicketPanel.MaxTypes ? null
             : $"Panel \"{title}\" would have {count} buttons, Discord allows {TicketPanel.MaxTypes} per message.";
     }
 
-    /// <summary>То же для всех панелей, где есть эта тикет-система.</summary>
-    public string? CheckPanels(ulong guildId, TicketProject changed) => panels.Get(guildId).Where(p => p.TicketKeys.Contains(changed.Key))
+    /// <summary>То же для всех панелей, где есть изменённые тикет-системы (exceptId — панель, которую проверяют отдельно).</summary>
+    public string? CheckPanels(ulong guildId, TicketProject[] changed, string? exceptId = null) => panels.Get(guildId)
+        .Where(p => p.Id != exceptId && p.TicketKeys.Any(k => changed.Any(c => c.Key == k)))
         .Select(p => CheckSize(guildId, p.Title, p.TicketKeys, changed)).FirstOrDefault(e => e is not null);
 
     /// <summary>Опубликовать панель в канал (старое сообщение удаляется). null — успех, иначе текст ошибки.</summary>
