@@ -5521,6 +5521,41 @@ function ticketPanelPreview(panel, types) {
 }
 
 /**
+ * Превью для вкладки Buttons: панели, на которых стоит этот проект, с ещё не сохранёнными кнопками (live() → { name, onPanel, buttons }).
+ * Кнопки не на панели — ещё и выбор, который открывается после нажатия.
+ */
+function projectButtonsPreview(p, live) {
+  const box = h("div", {});
+  let d = null, failed = false;
+  const row = buttons => { const rows = []; for (let i = 0; i < buttons.length; i += 5) rows.push(buttons.slice(i, i + 5).map(b => dcButton(b.name, b.emoji || "🎫", b.color))); return rows; };
+  const draw = () => {
+    const now = live();
+    const buttons = now.buttons.map(b => ({ name: b.name || "New button", emoji: b.emoji, color: b.color || "Blurple" }));
+    const direct = now.onPanel && buttons.length > 0;
+    const types = d ? d.types.map(t => t.key === p.key ? { ...t, name: now.name || t.name, buttons: direct ? buttons : [] } : t) : [];
+    const panels = d ? d.panels.filter(x => x.ticketKeys.includes(p.key)) : [];
+    const out = [];
+    for (const x of panels) out.push(h("div", { class: "row small", style: "gap:6px;margin:10px 0 6px" }, h("b", {}, x.title),
+      x.jumpUrl ? h("a", { class: "chip ok", href: x.jumpUrl, target: "_blank", rel: "noopener" }, icon("external-link", 12), `#${x.channel || "posted"}`)
+        : h("span", { class: "chip warn" }, "not posted")),
+      h("div", { class: "dc-frame" }, ticketPanelPreview(x, types)));
+    if (!d) out.push(h("div", { class: "small" }, failed ? "Couldn't load the panels." : "Loading preview…"));
+    else if (!panels.length) out.push(h("div", { class: "small", style: "margin-bottom:8px" }, p.parentKey
+      ? "Not on any sub-project panel yet — add it in the main project's 🧩 Panels tab." : "A main project is opened from the main ticket panel."));
+    // Выбор после нажатия: кнопки не на панели, либо проект открывают не с панели подпроектов
+    if (buttons.length && (!direct || (d && !panels.length))) out.push(
+      h("div", { class: "small", style: "margin:12px 0 6px" }, "After the click the applicant chooses (only they see it):"),
+      h("div", { class: "dc-frame" }, dcMessage({ rows: row(buttons) })));
+    box.replaceChildren(...out);
+  };
+  const load = async () => {
+    try { d = await gApi("GET", "/tickets/panels"); } catch { failed = true; }
+    draw();
+  };
+  return { el: h("div", { class: "card preview-card", style: "margin-bottom:16px" }, h("h3", {}, "Panel preview"), box), draw, load };
+}
+
+/**
  * Панели подпроектов: внутри вкладки основного проекта (scope = его ключ) — только его панели, новая создаётся в нём;
  * scope = null (General) — панели без проекта (старые), если такие есть.
  */
@@ -5941,7 +5976,7 @@ const fieldLabel = (text, tip) => h("label", { class: "field-label" }, text, tip
  * Разделы длинной формы: сегментированный переключатель + панели (все остаются в DOM — сохранение и «несохранено» работают как раньше).
  * sections: [[key, icon, label, panel, badge?]]; выбранный раздел запоминается по storeKey.
  */
-function sectionTabs(sections, storeKey) {
+function sectionTabs(sections, storeKey, onShow) {
   let cur = store.get(storeKey);
   if (!sections.some(s => s[0] === cur)) cur = sections[0][0];
   const buttons = sections.map(([k, ic, label, , badge]) => h("button", { type: "button", class: "seg-btn", "data-k": k },
@@ -5953,6 +5988,7 @@ function sectionTabs(sections, storeKey) {
       panel.style.display = sk === k ? "" : "none";
       if (sk === k) { panel.classList.remove("tab-in"); void panel.offsetWidth; panel.classList.add("tab-in"); } // replay the fade-in
     });
+    if (onShow) onShow(k);
   };
   buttons.forEach(b => b.addEventListener("click", () => show(b.dataset.k)));
   show(cur);
@@ -5975,7 +6011,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   syncRequireAll();
   const staff = roleListEditor(p.staffRoles, state.roles, () => preview.refresh(), null, "➕ Add roles…", staffUsers);
   const members = roleListEditor(p.memberRoles, state.roles, () => preview.refresh());
-  const recipients = recipientEditor(p, () => preview.refresh());
+  const recipients = recipientEditor(p, () => { syncButtons(); preview.refresh(); });
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
   const text = h("textarea", { maxlength: "4000", placeholder: "Markdown works. {applicant} = applicant mention, {project} = project name" });
@@ -5987,8 +6023,29 @@ function projectCard(p, mains = [], hasChildren = false) {
   const autoClose = h("input", { type: "number", min: "2", max: "90", placeholder: "off", value: p.autoCloseDays ?? "", style: "width:100px" });
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
     staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
-    formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: recipients.value()
+    formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients()
   }), "Ticket message preview");
+  // На вкладке Buttons — сама панель с кнопками; сообщение тикета под ней — для выбранной кнопки (сервер показывает первую из списка)
+  const panelPreview = projectButtonsPreview(p, () => ({ name: nameIn.value.trim(), onPanel: recipients.onPanel(), buttons: recipients.value() }));
+  const forButton = h("select", { "aria-label": "Show the ticket of" });
+  const forRow = h("label", { class: "row small", style: "gap:8px;margin-bottom:10px" }, "Ticket of", forButton);
+  preview.el.querySelector("h3").after(forRow);
+  forButton.addEventListener("change", () => preview.refresh());
+  const previewRecipients = () => {
+    const all = recipients.value(), i = Math.max(0, forButton.selectedIndex);
+    return all[i] ? [all[i], ...all.filter((_, j) => j !== i)] : all;
+  };
+  const syncButtons = () => {
+    const names = recipients.value().map(b => b.name || "New button");
+    if (JSON.stringify(names) !== forButton.dataset.names) {
+      const i = Math.min(Math.max(0, forButton.selectedIndex), names.length - 1);
+      forButton.dataset.names = JSON.stringify(names);
+      forButton.replaceChildren(...names.map((n, j) => h("option", { value: String(j) }, n)));
+      forButton.selectedIndex = i;
+    }
+    forRow.style.display = names.length > 1 ? "" : "none";
+    panelPreview.draw();
+  };
 
   const save = h("button", { class: "btn" }, icon("check", 15), "Save");
   const body = () => ({
@@ -6048,7 +6105,7 @@ function projectCard(p, mains = [], hasChildren = false) {
     ["message", "message-square-text", "Message", message],
     ["form", "clipboard-list", "Form", formPanel, p.formEnabled && qCount ? String(qCount) : null],
     ["channels", "folder", "Channels", channels]
-  ], "gb.ticketSection");
+  ], "gb.ticketSection", k => { panelPreview.el.style.display = k === "buttons" ? "" : "none"; });
 
   const card = h("div", { class: "card project-card", style: "margin:0" },
     h("div", { class: "project-head" },
@@ -6060,11 +6117,12 @@ function projectCard(p, mains = [], hasChildren = false) {
       h("div", { class: "row", style: "gap:6px" }, save, more)),
     tabs.nav, ...tabs.panels);
   // Any edit in the form (name, text, questions) refreshes the preview
-  card.addEventListener("input", () => preview.refresh());
-  card.addEventListener("change", () => preview.refresh());
+  for (const ev of ["input", "change"]) card.addEventListener(ev, () => { syncButtons(); preview.refresh(); });
   card.addEventListener("click", e => { if (e.target.closest("button")) preview.refresh(); });
+  syncButtons();
+  panelPreview.load();
   preview.now();
-  return tracker.attach(h("div", { class: "editor-layout", style: "margin-bottom:16px" }, card, h("div", { class: "editor-preview" }, preview.el)));
+  return tracker.attach(h("div", { class: "editor-layout", style: "margin-bottom:16px" }, card, h("div", { class: "editor-preview" }, panelPreview.el, preview.el)));
 }
 
 /**
