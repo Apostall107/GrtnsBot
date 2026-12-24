@@ -11,13 +11,13 @@ public sealed class TicketMessageService(DiscordSocketClient client, TicketStore
     /// <summary>Скольких последних сообщений канала хватает, чтобы найти сообщение тикета.</summary>
     private const int SearchLimit = 100;
 
-    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и руководства.</summary>
+    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и ревьюверов кнопки подтикета (без неё — всего руководства).</summary>
     public async Task PostAsync(ITextChannel channel, Ticket ticket, TicketProject project)
     {
         var (embeds, comps) = TicketRenderer.TicketMessage(ticket, project);
         // Заявитель может сам быть в руководстве: Discord отклоняет сообщение, если id в allowedMentions повторяется
-        var staff = project.StaffUserIds.Where(u => u != ticket.UserId).Distinct().ToList();
-        var roles = project.StaffRoleIds.Distinct().ToList();
+        var staff = (ticket.Recipient?.UserIds ?? project.StaffUserIds).Where(u => u != ticket.UserId).Distinct().ToList();
+        var roles = (ticket.Recipient?.RoleIds ?? project.StaffRoleIds).Distinct().ToList();
         string? pings = Tx.Get(ticket.GuildId, "ticket.msg.pings", ("applicant", $"<@{ticket.UserId}>"),
             ("leadership", string.Join(" ", roles.Select(r => $"<@&{r}>").Concat(staff.Select(u => $"<@{u}>")))));
         if (string.IsNullOrWhiteSpace(pings)) pings = null;

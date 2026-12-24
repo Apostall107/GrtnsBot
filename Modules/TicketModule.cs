@@ -70,7 +70,15 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     [ComponentInteraction("ticket:open:*")]
     public Task OnPanelButton(string key) => OpenAsync(key, fromPanel: true);
 
-    private async Task OpenAsync(string key, bool fromPanel)
+    /// <summary>Кнопка подтикета в эфемерном выборе (после кнопки или пункта проекта).</summary>
+    [ComponentInteraction("ticket:to:*:*")]
+    public Task OnRecipientSelected(string key, string recipientId) => OpenAsync(key, fromPanel: false, recipientId);
+
+    /// <summary>Кнопка подтикета прямо на панели в канале.</summary>
+    [ComponentInteraction("ticket:opento:*:*")]
+    public Task OnPanelRecipientButton(string key, string recipientId) => OpenAsync(key, fromPanel: true, recipientId);
+
+    private async Task OpenAsync(string key, bool fromPanel, string? recipientId = null)
     {
         var project = store.FindProject(Context.Guild.Id, key);
         if (project is null)
@@ -85,12 +93,6 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project) is { } open)
-        {
-            await RespondAsync(T("ticket.alreadyOpen", ("project", project.Name), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
-            return;
-        }
-
         // Все роли, которые выдаёт Approve, уже есть — тикет не нужен (для всех, включая владельца бота)
         if (TicketService.AlreadyHasRoles(project, (IGuildUser)Context.User) is { } hasRoles)
         {
@@ -98,10 +100,28 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        // Анкета включена — сначала окно с вопросами, тикет создаётся после отправки
-        if (project.FormEnabled && project.Questions.Count > 0)
+        // Есть кнопки подтикетов — сначала выбор
+        if (project.Recipients.Count > 0 && project.Recipients.All(r => r.Id != recipientId))
         {
-            await RespondWithModalAsync(TicketRenderer.FormModal(Context.Guild.Id, project));
+            var pick = recipientId is null ? T("ticket.recipientPick", ("project", project.Name)) : T("ticket.recipientGone");
+            var picker = TicketRenderer.RecipientPicker(project);
+            if (fromPanel) await RespondAsync(pick, components: picker, ephemeral: true);
+            else await Component.UpdateAsync(m => { m.Content = pick; m.Components = picker; });
+            return;
+        }
+        var recipient = project.Recipients.Find(r => r.Id == recipientId);
+        recipientId = recipient?.Id; // null — кнопок у проекта нет (или убрали, пока выбор был открыт)
+
+        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project, recipientId) is { } open)
+        {
+            await RespondAsync(T("ticket.alreadyOpen", ("project", TicketRenderer.TicketName(project, recipient)), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
+            return;
+        }
+
+        // Анкета включена — сначала окно с вопросами, тикет создаётся после отправки
+        if (TicketService.QuestionsOf(project, recipientId).Count > 0)
+        {
+            await RespondWithModalAsync(TicketRenderer.FormModal(Context.Guild.Id, project, recipientId));
             return;
         }
 
@@ -109,13 +129,13 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         {
             // Публичная панель: новый эфемерный ответ, сама панель не меняется
             await Component.DeferLoadingAsync(ephemeral: true);
-            var (t, err) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord");
+            var (t, err) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord", recipientId);
             await FollowupAsync(t is not null ? T("ticket.created", ("channel", $"<#{t.TextChannelId}>")) : $"❌ {err}", ephemeral: true);
             return;
         }
 
         await DeferAsync(ephemeral: true);
-        var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord");
+        var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord", recipientId);
         await Component.ModifyOriginalResponseAsync(m =>
         {
             m.Content = ticket is not null ? T("ticket.created", ("channel", $"<#{ticket.TextChannelId}>")) : $"❌ {error}";
@@ -124,7 +144,13 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     }
 
     [ModalInteraction("ticket:form:*")]
-    public async Task OnFormSubmitted(string projectKey, TicketFormModal modal)
+    public Task OnFormSubmitted(string projectKey, TicketFormModal modal) => SubmitFormAsync(projectKey, null);
+
+    /// <summary>Анкета тикета с выбранной кнопкой подтикета.</summary>
+    [ModalInteraction("ticket:formto:*:*")]
+    public Task OnFormToSubmitted(string projectKey, string recipientId, TicketFormModal modal) => SubmitFormAsync(projectKey, recipientId);
+
+    private async Task SubmitFormAsync(string projectKey, string? recipientId)
     {
         var project = store.FindProject(Context.Guild.Id, projectKey);
         if (project is null)
@@ -140,7 +166,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
 
         var data = ((SocketModal)Context.Interaction).Data.Components;
-        var answers = project.Questions.Take(TicketQuestion.MaxQuestions)
+        var answers = TicketService.QuestionsOf(project, recipientId)
             .Select((q, i) => new TicketAnswer
             {
                 Question = q.Label,
@@ -149,7 +175,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             .ToList();
 
         await DeferAsync(ephemeral: true);
-        var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, answers, "discord");
+        var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, answers, "discord", recipientId);
         await FollowupAsync(ticket is not null ? T("ticket.created", ("channel", $"<#{ticket.TextChannelId}>")) : $"❌ {error}", ephemeral: true);
     }
 
@@ -172,7 +198,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        if (!IsStaff(project))
+        if (!IsStaff(project, ticket))
         {
             await RespondAsync(T("ticket.onlyStaffApprove", ("project", project.Name)), ephemeral: true);
             return;
@@ -351,7 +377,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             await RespondAsync(T("ticket.gone"), ephemeral: true);
             return;
         }
-        if (!IsStaff(project))
+        if (!IsStaff(project, ticket))
         {
             await RespondAsync(T("ticket.onlyStaffDeny", ("project", project.Name)), ephemeral: true);
             return;
@@ -369,7 +395,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     {
         var ticket = FindOwnTicket(ticketId);
         var project = ticket is null ? null : store.FindProject(ticket.GuildId, ticket.ProjectKey);
-        if (ticket is null || project is null || !IsStaff(project))
+        if (ticket is null || project is null || !IsStaff(project, ticket))
         {
             await RespondAsync(T("ticket.gone"), ephemeral: true);
             return;
@@ -391,10 +417,9 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
 
     // ================= Хелперы =================
 
-    private bool IsStaff(TicketProject project) =>
+    private bool IsStaff(TicketProject project, Ticket ticket) =>
         botOwner.Is(Context.User.Id) ||
-        (Context.User is IGuildUser user &&
-         (user.GuildPermissions.Administrator || user.RoleIds.Any(id => project.StaffRoleIds.Contains(id)) || project.StaffUserIds.Contains(user.Id)));
+        (Context.User is IGuildUser user && (user.GuildPermissions.Administrator || TicketService.IsStaff(project, ticket, user)));
 
     /// <summary>
     /// Тикет этого сервера, и кнопка нажата внутри его текстового канала.

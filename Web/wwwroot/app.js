@@ -5495,9 +5495,10 @@ function groupCard(g) {
 // ----- Sub-project ticket panels: a separate message with a button per ticket type of one project -----
 
 function ticketPanelPreview(panel, types) {
-  const chosen = panel.ticketKeys.map(k => types.find(t => t.key === k)).filter(Boolean);
+  // Тип с кнопками подтикетов «на панели» — сразу все его кнопки
+  const chosen = panel.ticketKeys.map(k => types.find(t => t.key === k)).filter(Boolean).flatMap(t => (t.buttons || []).length ? t.buttons : [t]);
   const rows = [];
-  for (let i = 0; i < chosen.length; i += 5) rows.push(chosen.slice(i, i + 5).map(t => dcButton(t.name, "🎫", "Blurple")));
+  for (let i = 0; i < chosen.length; i += 5) rows.push(chosen.slice(i, i + 5).map(b => dcButton(b.name, b.emoji || "🎫", b.color || "Blurple")));
   return dcMessage({ embeds: [{ title: panel.title || "Tickets", description: panel.text || "", color: panel.color || "#5865f2" }], rows });
 }
 
@@ -5731,7 +5732,7 @@ async function pageTickets(main) {
         const a = ticketActions(t);
         const row = h("tr", { title: "Open the ticket card", onclick: e => { if (!e.target.closest("button, a, .menu-pop")) ticketCard(t); } },
           h("td", {}, member(t.applicant), t.answers.length ? h("div", { class: "muted small" }, icon("clipboard-list", 12), ` ${t.answers.length} answers`) : null),
-          h("td", {}, t.project),
+          h("td", {}, t.project, t.recipient ? h("div", { class: "muted small" }, t.recipient) : null),
           h("td", {}, ticketStatus(t)),
           h("td", { title: new Date(t.createdAt).toLocaleString() }, fmtRelative(t.createdAt)),
           h("td", { class: "actions" }, h("div", { class: "row-actions" }, a.approve, a.deny, a.more)));
@@ -5790,6 +5791,7 @@ function ticketCard(t) {
     h("div", { class: "group-meta", style: "margin-bottom:14px" },
       h("div", { class: "meta-item" }, icon("user-round", 14), member(t.applicant)),
       h("div", { class: "meta-item" }, icon("clock", 14), `opened ${fmtRelative(t.createdAt)}`),
+      t.recipient ? h("div", { class: "meta-item" }, icon("ticket", 14), t.recipient) : null,
       ticketStatus(t),
       t.approvedBy ? h("div", { class: "meta-item" }, "by ", member(t.approvedBy)) : null),
     h("div", { class: "guide-body" }, t.answers.length
@@ -5909,6 +5911,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   syncRequireAll();
   const staff = roleListEditor(p.staffRoles, state.roles, () => preview.refresh(), null, "➕ Add roles…", staffUsers);
   const members = roleListEditor(p.memberRoles, state.roles, () => preview.refresh());
+  const recipients = recipientEditor(p, () => preview.refresh());
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
   const text = h("textarea", { maxlength: "4000", placeholder: "Markdown works. {applicant} = applicant mention, {project} = project name" });
@@ -5920,7 +5923,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   const autoClose = h("input", { type: "number", min: "2", max: "90", placeholder: "off", value: p.autoCloseDays ?? "", style: "width:100px" });
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
     staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
-    formEnabled: form.enabled(), questions: form.value()
+    formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: recipients.value()
   }), "Ticket message preview");
 
   const save = h("button", { class: "btn" }, icon("check", 15), "Save");
@@ -5929,7 +5932,7 @@ function projectCard(p, mains = [], hasChildren = false) {
     formEnabled: form.enabled(), questions: form.value(), name: nameIn.value,
     autoCloseDays: autoClose.value === "" ? null : Number(autoClose.value),
     parentKey: parentSel.value, openRoleIds: openRoles.value(), openRequireAll: requireAll.cb.checked,
-    openUserIds: openUsers.value(), staffUserIds: staffUsers.value()
+    openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel()
   });
   const tracker = track(`Project ${p.name}`, body, async () => {
     const res = await act(save, () => gApi("PUT", `/tickets/projects/${encodeURIComponent(p.key)}`, body()));
@@ -5957,7 +5960,7 @@ function projectCard(p, mains = [], hasChildren = false) {
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Who can open", (p.parentKey ? "Empty — members of the main project (its Approve roles) and its leadership." : "Empty — everyone.") +
           " Only people and no roles — only those people. The applicant always sees their own ticket."), openRoles.el, requireAll.el),
-      h("div", { class: "field" }, fieldLabel("Leadership", "See the ticket channels, get pinged, can Approve / Done. Roles and/or separate people (e.g. a mentor). Changes apply to new tickets."),
+      h("div", { class: "field" }, fieldLabel("Leadership", "See ALL ticket channels of this project, get pinged, can Approve / Done. Roles and/or separate people (e.g. a mentor). Changes apply to new tickets. Someone who should see only their own tickets is a reviewer in the Buttons tab instead."),
         staff.el)),
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Roles given on Approve", "Empty — the ticket isn't about a role (e.g. a mentor reviews your POV): it gets ✅ Done instead of Approve / Deny."), members.el),
@@ -5972,8 +5975,10 @@ function projectCard(p, mains = [], hasChildren = false) {
       h("div", { class: "field" }, fieldLabel("Category for ticket channels", "Sub-projects without their own category use the main project's."), cat),
       h("div", { class: "field" }, fieldLabel("Auto-close after (days)", "Empty = never. The bot warns 24 h before closing; any message in the ticket resets the timer."), autoClose)));
   const qCount = (p.questions || []).length;
+  const rCount = (p.recipients || []).length;
   const tabs = sectionTabs([
     ["access", "key-round", "Access", access],
+    ["buttons", "users-round", "Buttons", h("div", { class: "form-section" }, recipients.el), rCount ? String(rCount) : null],
     ["message", "message-square-text", "Message", message],
     ["form", "clipboard-list", "Form", formPanel, p.formEnabled && qCount ? String(qCount) : null],
     ["channels", "folder", "Channels", channels]
@@ -5996,8 +6001,67 @@ function projectCard(p, mains = [], hasChildren = false) {
   return tracker.attach(h("div", { class: "editor-layout", style: "margin-bottom:16px" }, card, h("div", { class: "editor-preview" }, preview.el)));
 }
 
+/**
+ * Кнопки подтикетов проекта: название, эмодзи, цвет, ревьюверы (роли и/или люди), по желанию свой текст и анкета.
+ * Заявитель выбирает кнопку; её тикеты видят только её ревьюверы и руководство проекта.
+ */
+function recipientEditor(p, onChange) {
+  let emojis = [];
+  const make = r => {
+    const name = h("input", { maxlength: "80", placeholder: "Button text", value: r.name || "", style: "flex:1 1 180px;min-width:0", "aria-label": "Button text" });
+    const users = userListEditor(r.users || [], () => { roles.redraw(); onChange(); });
+    const roles = roleListEditor(r.roles || [], state.roles, onChange, null, "➕ Add roles…", users);
+    const color = h("select", { "aria-label": "Button color", style: "width:auto" }, BTN_COLORS.map(([k, l]) => h("option", { value: k }, l)));
+    color.value = r.color || "Blurple";
+    const text = h("textarea", { maxlength: "4000", placeholder: "Empty — the project's ticket text. {applicant} = applicant mention, {project} = project name", "aria-label": "Ticket text" });
+    text.value = r.text || "";
+    const form = questionEditor({ questions: r.questions, formEnabled: r.ownForm }, "Own questions for this button (off — the project's form; on without questions — no form)");
+    const item = { id: r.id || null, name, users, roles, color, text, form, emoji: r.emoji || null };
+    item.more = h("details", { class: "recipient-more", open: !!(r.text || r.ownForm) }, h("summary", {}, "Own text and questions"),
+      h("div", { class: "field" }, h("label", {}, "Ticket text"), text), form.el);
+    item.emojiBox = h("div", {});
+    item.drawEmoji = () => {
+      const f = emojiField(item.emoji, emojis, () => { item.emoji = f.value(); });
+      item.emojiBox.replaceChildren(f.el);
+    };
+    item.drawEmoji();
+    return item;
+  };
+  const items = (p.recipients || []).map(make);
+  gApi("GET", "/tickets/emojis").then(list => { emojis = list; items.forEach(r => r.drawEmoji()); }).catch(() => { /* unicode only */ });
+  const list = h("div", {});
+  const add = h("button", { class: "btn secondary", type: "button" }, "➕ Add button");
+  const onPanel = toggle(!!p.recipientsOnPanel, "Show these buttons right on the sub-project panel instead of the single project button");
+  const draw = () => {
+    list.replaceChildren(...items.map((r, i) => h("div", { class: "recipient-row" },
+      h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:nowrap" }, r.name,
+        h("button", { class: "btn ghost", type: "button", title: "Up", "aria-label": "Up", disabled: i === 0,
+          onclick: () => { [items[i - 1], items[i]] = [items[i], items[i - 1]]; draw(); } }, "↑"),
+        h("button", { class: "btn ghost icon-only sm danger-text", type: "button", title: "Remove", "aria-label": "Remove",
+          onclick: () => removeLocal(items, i, draw, "Button removed (after Save).") }, icon("trash-2", 15))),
+      h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:wrap" }, r.emojiBox, r.color),
+      h("div", { class: "field" }, h("label", {}, "Reviewers"), r.roles.el),
+      r.more)));
+    add.disabled = items.length >= 25;
+    onPanel.el.style.display = items.length ? "" : "none";
+  };
+  add.addEventListener("click", () => { const r = make({}); items.push(r); draw(); r.name.focus(); });
+  draw();
+  return {
+    el: h("div", { class: "field" },
+      fieldLabel("Sub-ticket buttons", "Empty — no choice, every ticket goes to the leadership. Reviewer changes apply to new tickets."),
+      h("div", { class: "small", style: "margin-bottom:10px" },
+        "The applicant presses one of these buttons when opening a ticket. Only its reviewers are pinged, see the ticket and can Approve / Done. ",
+        h("b", {}, "Leadership (Access tab) still sees every ticket"), " — people who should see only their own button's tickets must not be there."),
+      onPanel.el, list, h("div", { class: "row", style: "margin-top:6px" }, add)),
+    onPanel: () => onPanel.cb.checked,
+    value: () => items.map(r => ({ id: r.id, name: r.name.value.trim(), roleIds: r.roles.value(), userIds: r.users.value(), emoji: r.emoji,
+      color: r.color.value, text: r.text.value, ownForm: r.form.enabled(), questions: r.form.value() }))
+  };
+}
+
 /** Application form editor: on/off + up to 5 questions (Discord form limit). */
-function questionEditor(p) {
+function questionEditor(p, enableLabel = "Ask these questions before the ticket is created (Discord form, up to 5)") {
   let qs = (p.questions || []).map(q => ({ ...q }));
   const enabled = h("input", { type: "checkbox", checked: p.formEnabled });
   const list = h("div", {});
@@ -6042,7 +6106,7 @@ function questionEditor(p) {
   return {
     el: h("div", { class: "field form-editor" },
       h("label", {}, "Application form"),
-      h("label", { class: "row", style: "margin-bottom:6px" }, enabled, "Ask these questions before the ticket is created (Discord form, up to 5)"),
+      h("label", { class: "row", style: "margin-bottom:6px" }, enabled, enableLabel),
       list, h("div", { class: "row", style: "margin-top:6px" }, add,
         h("span", { class: "muted small" }, "Answers appear in the ticket, on the site and in the archive. Tick 🎂 birthday on a question to save the answer straight to Birthdays — it's optional unless you tick “required”."))),
     enabled: () => enabled.checked,
@@ -6083,7 +6147,7 @@ function ticketArchiveCard(mains = [], fixedProject = null) {
       const toggle = h("button", { class: "btn ghost", onclick: () => { details.style.display = details.style.display === "none" ? "" : "none"; } }, "Form");
       tbody.append(h("tr", {},
         h("td", {}, h("b", {}, e.userName),
-          h("div", { class: "muted small" }, e.project),
+          h("div", { class: "muted small" }, e.recipient ? `${e.project} · ${e.recipient}` : e.project),
           h("div", { class: "muted small", style: "cursor:pointer;font-family:monospace", title: "Click to copy the user ID",
             onclick: () => navigator.clipboard?.writeText(e.userId).then(() => toast("User ID copied."), () => {}) }, `ID ${e.userId}`)),
         h("td", {}, h("span", { class: `badge ${cls}` }, label), e.byName ? h("div", { class: "muted small" }, `by ${e.byName}`) : null),
@@ -7887,10 +7951,11 @@ async function applyDialog() {
     ? groupsOrder.map(g => h("optgroup", { label: g || "General" }, projects.filter(p => (p.group || "") === g).map(p => h("option", { value: p.key }, label(p)))))
     : projects.map(p => h("option", { value: p.key }, label(p))));
   const fields = h("div", {});
-  let inputs = [];
+  let inputs = [], toSel = null;
   const draw = () => {
     const p = projects.find(x => x.key === sel.value);
     inputs = [];
+    toSel = null;
     send.disabled = !!p.hasRoles;
     if (p.hasRoles) {
       fields.replaceChildren(h("p", {}, "You already have all the roles this ticket gives — no need to apply."));
@@ -7901,25 +7966,45 @@ async function applyDialog() {
         h("a", { href: p.openTicketUrl, target: "_blank", rel: "noopener" }, "Open it in Discord")));
       return;
     }
-    fields.replaceChildren(h("div", {}, (p.questions || []).map(q => {
-      const input = q.long
-        ? h("textarea", { maxlength: String(q.maxLength), placeholder: q.placeholder || "", style: "min-height:80px" })
-        : h("input", { maxlength: String(q.maxLength), placeholder: q.placeholder || "" });
-      inputs.push({ q, input });
-      return h("div", { class: "field" }, h("label", {}, q.label + (q.required ? " *" : "")), input);
-    }), p.questions ? null : h("p", { class: "muted small" }, "No form for this project — the ticket opens right away.")));
+    const form = h("div", {});
+    const drawForm = () => {
+      inputs = [];
+      const to = toSel ? p.recipients.find(r => r.id === toSel.value) : null;
+      if (toSel && !to) { form.replaceChildren(); return; }
+      if (to && to.openTicketUrl) {
+        form.replaceChildren(h("p", {}, "You already have an open ticket here. ", h("a", { href: to.openTicketUrl, target: "_blank", rel: "noopener" }, "Open it in Discord")));
+        return;
+      }
+      const questions = (to ? to.questions : p.questions) || [];
+      form.replaceChildren(...questions.map(q => {
+        const input = q.long
+          ? h("textarea", { maxlength: String(q.maxLength), placeholder: q.placeholder || "", style: "min-height:80px" })
+          : h("input", { maxlength: String(q.maxLength), placeholder: q.placeholder || "" });
+        inputs.push({ q, input });
+        return h("div", { class: "field" }, h("label", {}, q.label + (q.required ? " *" : "")), input);
+      }), ...(questions.length ? [] : [h("p", { class: "muted small" }, "No form here — the ticket opens right away.")]));
+    };
+    // Кнопки подтикетов: у каждой свои ревьюверы и, если задана, своя анкета
+    if ((p.recipients || []).length) {
+      toSel = h("select", {}, h("option", { value: "" }, "Choose…"),
+        p.recipients.map(r => h("option", { value: r.id }, r.openTicketUrl ? `${r.name} (already open)` : r.name)));
+      toSel.addEventListener("change", drawForm);
+    }
+    fields.replaceChildren(...[toSel ? h("div", { class: "field" }, h("label", {}, "What is it about *"), toSel) : null, form].filter(Boolean));
+    drawForm();
   };
   const send = h("button", { class: "btn" }, "📨 Send application");
   sel.addEventListener("change", draw);
   draw();
 
   send.addEventListener("click", async () => {
+    if (toSel && !toSel.value) return toast("Choose what the ticket is about.", "warn");
     const answers = {};
     for (const { q, input } of inputs) {
       if (q.required && !input.value.trim()) return toast(`Answer: ${q.label}`, "warn");
       answers[q.id] = input.value;
     }
-    const res = await act(send, () => gApi("POST", "/me/tickets", { projectKey: sel.value, answers }));
+    const res = await act(send, () => gApi("POST", "/me/tickets", { projectKey: sel.value, answers, recipientId: toSel ? toSel.value : null }));
     if (res === undefined) return;
     d.close();
     toast("Application sent — your private ticket channel is ready.");
@@ -10342,6 +10427,7 @@ const HELP = {
       "**Approve** (leadership) gives the project's roles, DMs the applicant and closes the ticket after 15 seconds.",
       "**Close** (anyone in the ticket) deletes both channels. One open ticket per project per member.",
       "Per project: leadership roles, roles given on Approve, the category for channels and a custom text in the ticket message.",
+      "**Buttons** (optional, any project): your own buttons inside a ticket type, each with its own reviewers, emoji, color, text and questions. Only that button's reviewers and the leadership see its tickets.",
       "**Application form** (per project, optional): up to 5 questions asked before the ticket opens; answers go into the ticket.",
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
       "**Auto-close** inactive tickets after N days (warning 24 h before).",

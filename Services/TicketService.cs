@@ -86,10 +86,10 @@ public sealed class TicketService(
     // Защита от двойного клика: пока создаётся тикет, второй не создаём
     private readonly ConcurrentDictionary<string, byte> _creating = new();
 
-    /// <summary>Уже открытый тикет этого проекта (каналы которого ещё существуют). Устаревший — убирается.</summary>
-    public Ticket? OpenTicket(SocketGuild guild, ulong userId, TicketProject project)
+    /// <summary>Уже открытый тикет этого проекта и этой кнопки подтикета (каналы которого ещё существуют). Устаревший — убирается.</summary>
+    public Ticket? OpenTicket(SocketGuild guild, ulong userId, TicketProject project, string? recipientId = null)
     {
-        var existing = store.FindOpenTicket(guild.Id, userId, project.Key);
+        var existing = store.FindOpenTicket(guild.Id, userId, project.Key, recipientId);
         if (existing is null) return null;
         if (guild.GetTextChannel(existing.TextChannelId) is not null) return existing;
         // channel not found only counts when the server is fully loaded (otherwise it's just not in the cache yet)
@@ -99,11 +99,15 @@ public sealed class TicketService(
         return null;
     }
 
+    /// <summary>Вопросы перед созданием тикета: своя анкета кнопки подтикета или анкета проекта. Пусто — без анкеты.</summary>
+    public static IReadOnlyList<TicketQuestion> QuestionsOf(TicketProject project, string? recipientId) =>
+        (project.Recipients.Find(r => r.Id == recipientId) is { OwnForm: true } r ? r.Questions : project.FormEnabled ? project.Questions : [])
+        .Take(TicketQuestion.MaxQuestions).ToList();
+
     /// <summary>Проверяет ответы анкеты: обязательные заполнены, длина в пределах.</summary>
-    public static string? Validate(TicketProject project, IReadOnlyList<TicketAnswer> answers, ulong gid = 0)
+    public static string? Validate(IReadOnlyList<TicketQuestion> questions, IReadOnlyList<TicketAnswer> answers, ulong gid = 0)
     {
-        if (!project.FormEnabled) return null;
-        foreach (var q in project.Questions)
+        foreach (var q in questions)
         {
             var a = answers.FirstOrDefault(x => x.Question == q.Label)?.Answer?.Trim() ?? "";
             if (q.Required && a.Length == 0) return Tx.Get(gid, "ticket.form.required", ("question", q.Label));
@@ -152,27 +156,29 @@ public sealed class TicketService(
 
     /// <summary>Создаёт тикет: приватные текстовый и голосовой каналы, сообщение с анкетой и кнопками.</summary>
     public async Task<(Ticket? Ticket, string? Error)> CreateAsync(SocketGuild guild, IGuildUser user, TicketProject project,
-        IReadOnlyList<TicketAnswer> answers, string source)
+        IReadOnlyList<TicketAnswer> answers, string source, string? recipientId = null)
     {
-        if (OpenTicket(guild, user.Id, project) is { } open)
-            return (null, Tx.Get(guild.Id, "ticket.alreadyOpen", ("project", project.Name), ("channel", $"<#{open.TextChannelId}>")));
-        if (Validate(project, answers, guild.Id) is { } invalid) return (null, invalid);
+        var recipient = project.Recipients.Find(r => r.Id == recipientId);
+        if (recipient is null && project.Recipients.Count > 0) return (null, Tx.Get(guild.Id, "ticket.recipientGone"));
+        if (OpenTicket(guild, user.Id, project, recipient?.Id) is { } open)
+            return (null, Tx.Get(guild.Id, "ticket.alreadyOpen", ("project", TicketRenderer.TicketName(project, recipient)), ("channel", $"<#{open.TextChannelId}>")));
+        var questions = QuestionsOf(project, recipient?.Id);
+        if (Validate(questions, answers, guild.Id) is { } invalid) return (null, invalid);
 
         // Вопрос о дне рождения: дата сразу в модуль «Дни рождения» (перезапишет прежнюю)
-        if (project.FormEnabled)
-            foreach (var q in project.Questions.Where(q => q.Birthday))
-                if (answers.FirstOrDefault(x => x.Question == q.Label)?.Answer?.Trim() is { Length: > 0 } ans &&
-                    LfgBot.Modules.BirthdayModule.TryParse(ans, out var bday))
-                    birthdays.Set(guild.Id, user.Id, bday);
+        foreach (var q in questions.Where(q => q.Birthday))
+            if (answers.FirstOrDefault(x => x.Question == q.Label)?.Answer?.Trim() is { Length: > 0 } ans &&
+                LfgBot.Modules.BirthdayModule.TryParse(ans, out var bday))
+                birthdays.Set(guild.Id, user.Id, bday);
 
-        var lockKey = $"{guild.Id}:{user.Id}:{project.Key}";
+        var lockKey = $"{guild.Id}:{user.Id}:{project.Key}:{recipient?.Id}";
         if (!_creating.TryAdd(lockKey, 0)) return (null, Tx.Get(guild.Id, "ticket.creating"));
         try
         {
             var categoryId = await EnsureCategoryAsync(guild, project);
-            var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, project, user.Id));
+            var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, project, recipient, user.Id));
 
-            var text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user), p =>
+            var text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user, recipient), p =>
             {
                 p.CategoryId = categoryId;
                 p.PermissionOverwrites = overwrites;
@@ -182,7 +188,7 @@ public sealed class TicketService(
             IVoiceChannel voice;
             try
             {
-                voice = await guild.CreateVoiceChannelAsync(TicketRenderer.VoiceChannelName(project, user), p =>
+                voice = await guild.CreateVoiceChannelAsync(TicketRenderer.VoiceChannelName(project, user, recipient), p =>
                 {
                     p.CategoryId = categoryId;
                     p.PermissionOverwrites = overwrites;
@@ -202,10 +208,15 @@ public sealed class TicketService(
                 TextChannelId = text.Id,
                 VoiceChannelId = voice.Id,
                 Answers = answers.Where(a => !string.IsNullOrWhiteSpace(a.Answer))
-                    .Select(a => new TicketAnswer { Question = a.Question, Answer = a.Answer.Trim() }).ToList()
+                    .Select(a => new TicketAnswer { Question = a.Question, Answer = a.Answer.Trim() }).ToList(),
+                Recipient = recipient is null ? null : new TicketRecipient
+                {
+                    Id = recipient.Id, Name = recipient.Name, RoleIds = recipient.RoleIds.ToList(), UserIds = recipient.UserIds.ToList()
+                }
             };
             store.AddTicket(ticket);
-            audit.Add(guild.Id, user.Id, user.DisplayName, source, "tickets", "Opened ticket", project.Name);
+            audit.Add(guild.Id, user.Id, user.DisplayName, source, "tickets", "Opened ticket",
+                project.Name + (recipient is null ? "" : $" · {recipient.Name}"));
 
             try
             {
@@ -338,6 +349,7 @@ public sealed class TicketService(
             ById = by?.Id,
             ByName = by is null ? null : (by as IGuildUser)?.DisplayName ?? by.GlobalName ?? by.Username,
             Reason = reason,
+            Recipient = ticket.Recipient?.Name,
             Answers = ticket.Answers.ToList()
         });
     }
@@ -364,8 +376,13 @@ public sealed class TicketService(
         return created.Id;
     }
 
-    /// <summary>Канал видят только заявитель, руководство проекта и сам бот.</summary>
-    private List<Overwrite> BuildOverwrites(SocketGuild guild, TicketProject project, ulong applicantId)
+    /// <summary>Может вести этот тикет (Approve / Deny / Done): руководство проекта или ревьюверы его кнопки.</summary>
+    public static bool IsStaff(TicketProject project, Ticket ticket, IGuildUser user) =>
+        user.RoleIds.Any(project.StaffRoleIds.Contains) || project.StaffUserIds.Contains(user.Id) ||
+        (ticket.Recipient is { } r && (user.RoleIds.Any(r.RoleIds.Contains) || r.UserIds.Contains(user.Id)));
+
+    /// <summary>Канал видят только заявитель, руководство проекта, ревьюверы выбранной кнопки и сам бот.</summary>
+    private List<Overwrite> BuildOverwrites(SocketGuild guild, TicketProject project, TicketRecipient? recipient, ulong applicantId)
     {
         var member = OverwritePermissions.InheritAll.Modify(
             viewChannel: PermValue.Allow,
@@ -382,9 +399,12 @@ public sealed class TicketService(
             new(client.CurrentUser.Id, PermissionTarget.User, member.Modify(manageChannel: PermValue.Allow)),
             new(applicantId, PermissionTarget.User, member)
         };
-        overwrites.AddRange(project.StaffRoleIds.Select(roleId => new Overwrite(roleId, PermissionTarget.Role, member)));
+        // Удалённые с сервера роли ревьюверов пропускаем: из-за них Discord отклонил бы создание канала
+        var recipientRoles = (recipient?.RoleIds ?? []).Where(id => guild.GetRole(id) is not null);
+        overwrites.AddRange(project.StaffRoleIds.Concat(recipientRoles).Distinct()
+            .Select(roleId => new Overwrite(roleId, PermissionTarget.Role, member)));
         // Отдельные люди руководства (заявителю доступ есть всегда — выше)
-        overwrites.AddRange(project.StaffUserIds.Where(id => id != applicantId).Distinct()
+        overwrites.AddRange(project.StaffUserIds.Concat(recipient?.UserIds ?? []).Where(id => id != applicantId).Distinct()
             .Select(id => new Overwrite(id, PermissionTarget.User, member)));
         return overwrites;
     }

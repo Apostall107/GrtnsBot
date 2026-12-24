@@ -22,11 +22,32 @@ public sealed class TicketPanelService(DiscordSocketClient client, TicketPanelSt
             .WithColor(Tx.ParseColor(panel.Color) ?? Tx.Color(panel.GuildId, "color.roles.panel"));
         if (!string.IsNullOrWhiteSpace(panel.Text)) embed.WithDescription(Tx.Clip(panel.Text, 4096));
         var comps = new ComponentBuilder();
-        var types = TypesOf(panel);
-        for (var i = 0; i < types.Count; i++)
-            comps.WithButton(Tx.Clip(types[i].Name, 80), $"ticket:open:{types[i].Key}", ButtonStyle.Primary, new Emoji("🎫"), row: i / 5);
+        var buttons = TypesOf(panel).SelectMany(ButtonsOf).Take(TicketPanel.MaxTypes).ToList();
+        for (var i = 0; i < buttons.Count; i++) comps.WithButton(buttons[i], row: i / 5);
         return (embed.Build(), comps.Build());
     }
+
+    /// <summary>Кнопки тикет-системы на панели: одна своя или сразу кнопки её подтикетов (RecipientsOnPanel).</summary>
+    private static IEnumerable<ButtonBuilder> ButtonsOf(TicketProject p) => p.RecipientsOnPanel && p.Recipients.Count > 0
+        ? p.Recipients.Select(r => TicketRenderer.RecipientButton(p, r, "ticket:opento"))
+        : [new ButtonBuilder(Tx.Clip(p.Name, 80), $"ticket:open:{p.Key}", ButtonStyle.Primary, emote: new Emoji("🎫"))];
+
+    /// <summary>
+    /// Поместятся ли кнопки панели с такими тикет-системами (лимит Discord — 25). changed — ещё не сохранённая версия одной из них.
+    /// null — да, иначе текст ошибки.
+    /// </summary>
+    public string? CheckSize(ulong guildId, string title, IEnumerable<string> keys, TicketProject? changed = null)
+    {
+        var all = tickets.GetProjects(guildId);
+        var count = keys.Select(k => k == changed?.Key ? changed : all.FirstOrDefault(p => p.Key == k)).OfType<TicketProject>()
+            .Sum(p => p.RecipientsOnPanel && p.Recipients.Count > 0 ? p.Recipients.Count : 1);
+        return count <= TicketPanel.MaxTypes ? null
+            : $"Panel \"{title}\" would have {count} buttons, Discord allows {TicketPanel.MaxTypes} per message.";
+    }
+
+    /// <summary>То же для всех панелей, где есть эта тикет-система.</summary>
+    public string? CheckPanels(ulong guildId, TicketProject changed) => panels.Get(guildId).Where(p => p.TicketKeys.Contains(changed.Key))
+        .Select(p => CheckSize(guildId, p.Title, p.TicketKeys, changed)).FirstOrDefault(e => e is not null);
 
     /// <summary>Опубликовать панель в канал (старое сообщение удаляется). null — успех, иначе текст ошибки.</summary>
     public async Task<string?> PostAsync(TicketPanel panel, ulong channelId)

@@ -407,6 +407,74 @@ public static partial class PanelApi
 
     // ================= Tickets =================
 
+    private static object QuestionDto(TicketQuestion q) => new
+    {
+        id = q.Id, label = q.Label, placeholder = q.Placeholder, @long = q.Long, required = q.Required, maxLength = q.MaxLength, birthday = q.Birthday
+    };
+
+    /// <summary>Анкета из формы: до 5 вопросов (лимит окна Discord), подпись до 45 символов.</summary>
+    private static (List<TicketQuestion>? Questions, string? Error) ParseQuestions(List<QuestionBody> body)
+    {
+        if (body.Count > TicketQuestion.MaxQuestions) return (null, $"Up to {TicketQuestion.MaxQuestions} questions (Discord form limit).");
+        var questions = new List<TicketQuestion>();
+        foreach (var q in body)
+        {
+            var label = (q.Label ?? "").Trim();
+            if (label.Length is 0 or > TicketQuestion.MaxLabel) return (null, $"Question text: 1–{TicketQuestion.MaxLabel} characters.");
+            var placeholder = string.IsNullOrWhiteSpace(q.Placeholder) ? null : q.Placeholder.Trim();
+            if (placeholder is { Length: > TicketQuestion.MaxPlaceholder }) return (null, $"Hint: up to {TicketQuestion.MaxPlaceholder} characters.");
+            questions.Add(new TicketQuestion
+            {
+                Id = string.IsNullOrWhiteSpace(q.Id) ? IdGen.New() : q.Id,
+                Label = label,
+                Placeholder = placeholder,
+                Required = q.Required,
+                Birthday = q.Birthday,
+                Long = !q.Birthday && q.Long,
+                MaxLength = q.Birthday ? 10 : Math.Clamp(q.MaxLength ?? (q.Long ? 1000 : 200), 1, 4000)
+            });
+        }
+        return (questions, null);
+    }
+
+    /// <summary>Кнопки подтикетов из формы проекта.</summary>
+    private static (List<TicketRecipient>? Recipients, string? Error) ParseRecipients(SocketGuild guild, TicketProject existing, List<RecipientBody> body)
+    {
+        if (body.Count > TicketRecipient.MaxRecipients) return (null, $"Up to {TicketRecipient.MaxRecipients} buttons (Discord limit per message).");
+        var recipients = new List<TicketRecipient>();
+        foreach (var r in body)
+        {
+            var label = (r.Name ?? "").Trim();
+            if (label.Length is 0 or > TicketRecipient.MaxName) return (null, $"Button text: 1–{TicketRecipient.MaxName} characters.");
+            if (recipients.Any(x => x.Name.Equals(label, StringComparison.OrdinalIgnoreCase))) return (null, $"Button \"{label}\" is listed twice.");
+            var emoji = string.IsNullOrWhiteSpace(r.Emoji) ? null : r.Emoji.Trim();
+            if (emoji is not null && !Emote.TryParse(emoji, out _) && !Emoji.TryParse(emoji, out _))
+                return (null, $"Button \"{label}\": use one emoji (😀) or a server emoji (<:name:id>).");
+            var text = string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim();
+            if (text is { Length: > TicketRenderer.MaxCustomTextLength })
+                return (null, $"Button \"{label}\": the ticket text is limited to {TicketRenderer.MaxCustomTextLength} characters.");
+            var (questions, formError) = ParseQuestions(r.Questions ?? []);
+            if (questions is null) return (null, $"Button \"{label}\": {formError}");
+            // Без id (только что добавлена и сохранена ещё раз) — по названию, чтобы опубликованные кнопки не устарели
+            var known = existing.Recipients.Find(x => r.Id is null ? x.Name.Equals(label, StringComparison.OrdinalIgnoreCase) : x.Id == r.Id);
+            var item = new TicketRecipient
+            {
+                Id = known is not null && recipients.All(x => x.Id != known.Id) ? known.Id : IdGen.New(),
+                Name = label,
+                RoleIds = ParseIds(r.RoleIds).Where(id => guild.GetRole(id) is not null).Distinct().Take(10).ToList(),
+                UserIds = ParseIds(r.UserIds).Distinct().Take(25).ToList(),
+                Emoji = emoji,
+                Color = r.Color is "Grey" or "Green" or "Red" ? r.Color : null,
+                Text = text,
+                OwnForm = r.OwnForm,
+                Questions = questions
+            };
+            if (item.RoleIds.Count + item.UserIds.Count == 0) return (null, $"Button \"{label}\": add at least one reviewer (a role or a person).");
+            recipients.Add(item);
+        }
+        return (recipients, null);
+    }
+
     private static void MapTickets(RouteGroupBuilder g)
     {
         // Проекты бота — чтобы привязать к ним тикет-системы (панели подпроектов)
@@ -414,6 +482,7 @@ public static partial class PanelApi
             Results.Ok(lfgProjects.GetProjects(guildId).Select(p => new { key = p.Key, name = p.Name })));
 
         MapTicketPanels(g);
+        g.MapGet("/emojis", (ulong guildId, DiscordSocketClient client) => EmojisAsync(guildId, client));
 
         g.MapGet("/projects", (ulong guildId, DiscordSocketClient client, TicketStore tickets) =>
         {
@@ -426,6 +495,12 @@ public static partial class PanelApi
                 staffRoles = p.StaffRoleIds.Select(id => Role(guild, id)),
                 staffUsers = p.StaffUserIds.Select(id => Member(guild, id)),
                 openUsers = p.OpenUserIds.Select(id => Member(guild, id)),
+                recipients = p.Recipients.Select(r => new
+                {
+                    id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
+                    emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto)
+                }),
+                recipientsOnPanel = p.RecipientsOnPanel,
                 memberRoles = p.MemberRoleIds.Select(id => Role(guild, id)),
                 openRoles = p.OpenRoleIds.Select(id => Role(guild, id)),
                 openRequireAll = p.OpenRequireAll,
@@ -434,10 +509,7 @@ public static partial class PanelApi
                 category = p.CategoryId is { } c ? new { id = c.ToString(), name = guild.GetCategoryChannel(c)?.Name } : null,
                 customText = p.CustomText,
                 formEnabled = p.FormEnabled,
-                questions = p.Questions.Select(q => new
-                {
-                    id = q.Id, label = q.Label, placeholder = q.Placeholder, @long = q.Long, required = q.Required, maxLength = q.MaxLength, birthday = q.Birthday
-                }),
+                questions = p.Questions.Select(QuestionDto),
                 autoCloseDays = p.AutoCloseDays,
                 open = open.Count(t => t.ProjectKey == p.Key)
             }));
@@ -489,30 +561,22 @@ public static partial class PanelApi
             if (text is { Length: > TicketRenderer.MaxCustomTextLength })
                 return Error($"The ticket text is limited to {TicketRenderer.MaxCustomTextLength} characters.");
 
-            // Анкета: до 5 вопросов (лимит окна Discord), подпись до 45 символов
             List<TicketQuestion>? questions = null;
             if (body.Questions is not null)
             {
-                if (body.Questions.Count > TicketQuestion.MaxQuestions) return Error($"Up to {TicketQuestion.MaxQuestions} questions (Discord form limit).");
-                questions = [];
-                foreach (var q in body.Questions)
-                {
-                    var label = (q.Label ?? "").Trim();
-                    if (label.Length is 0 or > TicketQuestion.MaxLabel) return Error($"Question text: 1–{TicketQuestion.MaxLabel} characters.");
-                    var placeholder = string.IsNullOrWhiteSpace(q.Placeholder) ? null : q.Placeholder.Trim();
-                    if (placeholder is { Length: > TicketQuestion.MaxPlaceholder }) return Error($"Hint: up to {TicketQuestion.MaxPlaceholder} characters.");
-                    questions.Add(new TicketQuestion
-                    {
-                        Id = string.IsNullOrWhiteSpace(q.Id) ? IdGen.New() : q.Id,
-                        Label = label,
-                        Placeholder = placeholder,
-                        Required = q.Required,
-                        Birthday = q.Birthday,
-                        Long = !q.Birthday && q.Long,
-                        MaxLength = q.Birthday ? 10 : Math.Clamp(q.MaxLength ?? (q.Long ? 1000 : 200), 1, 4000)
-                    });
-                }
+                (questions, var formError) = ParseQuestions(body.Questions);
+                if (formError is not null) return Error(formError);
             }
+            // Кнопки подтикетов: название и хотя бы одна роль или человек (null — форма их не прислала, не менять)
+            List<TicketRecipient>? recipients = null;
+            if (body.Recipients is not null)
+            {
+                (recipients, var buttonError) = ParseRecipients(guild, existing, body.Recipients);
+                if (buttonError is not null) return Error(buttonError);
+            }
+            var onPanel = body.RecipientsOnPanel ?? existing.RecipientsOnPanel;
+            if (ticketPanels.CheckPanels(guildId, new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }) is { } tooMany)
+                return Error(tooMany);
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
             if (body.AutoCloseDays is < 2 or > 90) return Error("Auto-close: 2–90 days (empty = off).");
             var newName = string.IsNullOrWhiteSpace(body.Name) ? existing.Name : body.Name.Trim();
@@ -520,12 +584,19 @@ public static partial class PanelApi
             if (tickets.GetProjects(guildId).Any(x => x.Key != key && x.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
                 return Error($"Project \"{newName}\" already exists.");
 
-            var textChanged = text != existing.CustomText || newName != existing.Name;
+            var textChanged = text != existing.CustomText || newName != existing.Name ||
+                (recipients is not null && existing.Recipients.Any(o => recipients.Find(r => r.Id == o.Id)?.Text != o.Text));
+            // Что из проекта видно на опубликованных панелях (existing меняется при сохранении)
+            static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
+                ? "\n" + string.Join("\n", p.Recipients.Select(r => $"{r.Id}|{r.Name}|{r.Emoji}|{r.Color}")) : "");
+            var panelBefore = PanelLook(existing);
             tickets.UpdateProject(guildId, key, p =>
             {
                 p.StaffRoleIds = staff;
                 if (staffUsers is not null) p.StaffUserIds = staffUsers;
                 if (openUsers is not null) p.OpenUserIds = openUsers;
+                if (recipients is not null) p.Recipients = recipients;
+                p.RecipientsOnPanel = onPanel;
                 p.MemberRoleIds = members;
                 p.OpenRoleIds = openRoles;
                 if (body.OpenRequireAll is { } ora) p.OpenRequireAll = ora;
@@ -538,7 +609,7 @@ public static partial class PanelApi
                 p.AutoCloseDays = body.AutoCloseDays;
                 p.Name = newName;
             });
-            if (newName != existing.Name) await ticketPanels.RefreshAllAsync(guildId); // подписи кнопок на панелях подпроектов
+            if (panelBefore != PanelLook(tickets.FindProject(guildId, key)!)) await ticketPanels.RefreshAllAsync(guildId); // кнопки на панелях подпроектов
 
             // Свой текст поменялся — перерисовываем уже открытые тикеты проекта
             var refreshed = textChanged && tickets.GetTickets(guildId).Any(t => t.ProjectKey == key)
@@ -569,6 +640,7 @@ public static partial class PanelApi
                 id = t.Id,
                 project = tickets.FindProject(guildId, t.ProjectKey)?.Name ?? "Deleted project",
                 applicant = Member(guild, t.UserId),
+                recipient = t.Recipient?.Name,
                 textChannel = guild.GetTextChannel(t.TextChannelId)?.Name,
                 voiceChannel = guild.GetVoiceChannel(t.VoiceChannelId)?.Name,
                 jumpUrl = $"https://discord.com/channels/{guildId}/{t.TextChannelId}",
@@ -608,6 +680,7 @@ public static partial class PanelApi
                     outcome = e.Outcome,
                     byName = e.ByName,
                     reason = e.Reason,
+                    recipient = e.Recipient,
                     answers = e.Answers.Select(a => new { question = a.Question, answer = a.Answer })
                 })
             });
@@ -1523,7 +1596,10 @@ public sealed record ProjectBody(string? Name, string? MemberRoleId, string? Gro
 public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>? MemberRoleIds, string? CategoryId, string? CustomText,
     bool? FormEnabled = null, List<QuestionBody>? Questions = null, int? AutoCloseDays = null, string? Name = null,
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
-    List<string>? StaffUserIds = null, List<string>? OpenUserIds = null);
+    List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
+    List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null);
+public sealed record RecipientBody(string? Id, string? Name, List<string>? RoleIds, List<string>? UserIds,
+    string? Emoji = null, string? Color = null, string? Text = null, bool OwnForm = false, List<QuestionBody>? Questions = null);
 public sealed record QuestionBody(string? Id, string? Label, string? Placeholder, bool Long, bool Required, int? MaxLength, bool Birthday = false);
 public sealed record ChannelBody(string? ChannelId);
 public sealed record UserBody(string? UserId);

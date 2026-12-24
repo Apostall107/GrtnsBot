@@ -296,7 +296,8 @@ public sealed class AdminModule(
         foreach (var p in projects)
         {
             sb.AppendLine($"**{p.Name}** — {open.Count(t => t.ProjectKey == p.Key)} open");
-            sb.AppendLine($"• Leadership: {Roles(p.StaffRoleIds)}");
+            sb.AppendLine($"• Leadership: {Leadership(p)}");
+            if (p.Recipients.Count > 0) sb.AppendLine($"• Sub-ticket buttons: {Recipients(p)}");
             sb.AppendLine($"• Roles on approve: {Roles(p.MemberRoleIds)}");
             sb.AppendLine($"• Category: {Category(p.CategoryId)}");
         }
@@ -390,13 +391,14 @@ public sealed class AdminModule(
             .WithTitle($"🎫 {p.Name}")
             .WithColor(Color.Orange)
             .WithDescription(
-                $"**Leadership** (see tickets, can Approve): {Roles(p.StaffRoleIds)}\n" +
+                $"**Leadership** (see tickets, can Approve): {Leadership(p)}\n" +
+                (p.Recipients.Count > 0 ? $"**Sub-ticket buttons** (their reviewers see only their tickets): {Recipients(p)}\n" : "") +
                 $"**Roles on approve:** {Roles(p.MemberRoleIds)}\n" +
                 $"**Category:** {Category(p.CategoryId)}\n" +
                 $"**Open tickets:** {open}\n\n" +
                 "**Ticket text** — shown in every ticket under the system info, above the buttons:\n" +
                 (string.IsNullOrWhiteSpace(p.CustomText) ? "*not set*" : Quote(p.CustomText)) + "\n\n" +
-                "-# Change the lists with the menus below — the selection replaces the current list.")
+                "-# Change the lists with the menus below — the selection replaces the current list. Separate people and sub-ticket buttons are set on the site.")
             .Build();
 
         var category = new SelectMenuBuilder()
@@ -1024,6 +1026,12 @@ public sealed class AdminModule(
         if (string.IsNullOrWhiteSpace(text)) return true;
         return int.TryParse(text.Trim(), out limit) && limit is >= 0 and <= 99;
     }
+
+    /// <summary>Руководство тикет-проекта: роли и отдельные люди (люди задаются на сайте).</summary>
+    private static string Leadership(TicketProject p) => p.StaffRoleIds.Count + p.StaffUserIds.Count == 0 ? "*not set*"
+        : string.Join(", ", p.StaffRoleIds.Select(id => $"<@&{id}>").Concat(p.StaffUserIds.Select(id => $"<@{id}>")));
+
+    private static string Recipients(TicketProject p) => string.Join(", ", p.Recipients.Select(r => Format.Sanitize(r.Name)));
 
     private static string Roles(IReadOnlyCollection<ulong> ids) =>
         ids.Count > 0 ? string.Join(", ", ids.Select(id => $"<@&{id}>")) : "*not set*";

@@ -35,6 +35,35 @@ public sealed class TicketProject
     public List<TicketQuestion> Questions { get; set; } = [];
     /// <summary>Закрывать тикет без сообщений N дней (с предупреждением за сутки). null — не закрывать.</summary>
     public int? AutoCloseDays { get; set; }
+    /// <summary>
+    /// Кнопки подтикетов (например, разбор по билдам): заявитель выбирает одну при открытии. Ревьюверы кнопки видят и ведут
+    /// только её тикеты; руководство проекта — все. Пусто — выбора нет.
+    /// </summary>
+    public List<TicketRecipient> Recipients { get; set; } = [];
+    /// <summary>true — на панели подпроектов сразу эти кнопки вместо одной кнопки проекта.</summary>
+    public bool RecipientsOnPanel { get; set; }
+}
+
+/// <summary>Кнопка подтикета: своё название и вид, свои ревьюверы (роли и/или люди), по желанию свой текст и анкета.</summary>
+public sealed class TicketRecipient
+{
+    /// <summary>Discord: до 25 кнопок в сообщении (5 рядов по 5).</summary>
+    public const int MaxRecipients = 25;
+    public const int MaxName = 80;
+
+    public string Id { get; set; } = IdGen.New();
+    public string Name { get; set; } = "";
+    public List<ulong> RoleIds { get; set; } = [];
+    public List<ulong> UserIds { get; set; } = [];
+    /// <summary>Эмодзи на кнопке (юникод или &lt;:name:id&gt;). null — 🎫.</summary>
+    public string? Emoji { get; set; }
+    /// <summary>Цвет кнопки: Blurple (по умолчанию) / Grey / Green / Red.</summary>
+    public string? Color { get; set; }
+    /// <summary>Свой текст в сообщении тикета. null — текст проекта.</summary>
+    public string? Text { get; set; }
+    /// <summary>true — своя анкета (<see cref="Questions"/>, пусто — без анкеты); false — анкета проекта.</summary>
+    public bool OwnForm { get; set; }
+    public List<TicketQuestion> Questions { get; set; } = [];
 }
 
 /// <summary>Вопрос анкеты проекта.</summary>
@@ -77,6 +106,8 @@ public sealed class Ticket
     public List<TicketAnswer> Answers { get; set; } = [];
     /// <summary>Когда бот предупредил об авто-закрытии (null — не предупреждал).</summary>
     public DateTimeOffset? WarnedAt { get; set; }
+    /// <summary>Кому адресован тикет — копия на момент открытия (как и права каналов). null — всему руководству.</summary>
+    public TicketRecipient? Recipient { get; set; }
 }
 
 /// <summary>Закрытый тикет в архиве (data/ticket-archive.json).</summary>
@@ -97,6 +128,8 @@ public sealed class TicketArchiveEntry
     public ulong? ById { get; set; }
     public string? ByName { get; set; }
     public string? Reason { get; set; }
+    /// <summary>Кому был адресован тикет (название адресата).</summary>
+    public string? Recipient { get; set; }
     public List<TicketAnswer> Answers { get; set; } = [];
 }
 

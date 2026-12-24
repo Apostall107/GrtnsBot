@@ -103,10 +103,10 @@ public sealed class TicketStore
             return _data.Tickets.Find(t => t.Id == id);
     }
 
-    public Ticket? FindOpenTicket(ulong guildId, ulong userId, string projectKey)
+    public Ticket? FindOpenTicket(ulong guildId, ulong userId, string projectKey, string? recipientId = null)
     {
         lock (_lock)
-            return _data.Tickets.Find(t => t.GuildId == guildId && t.UserId == userId && t.ProjectKey == projectKey);
+            return _data.Tickets.Find(t => t.GuildId == guildId && t.UserId == userId && t.ProjectKey == projectKey && t.Recipient?.Id == recipientId);
     }
 
     public void AddTicket(Ticket ticket)
