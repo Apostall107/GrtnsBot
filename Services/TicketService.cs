@@ -188,7 +188,7 @@ public sealed class TicketService(
             var access = await AccessOfAsync(guild, project, recipient, user.Id);
             var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, access));
 
-            ITextChannel text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user, recipient), p =>
+            ITextChannel text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user.Username, recipient), p =>
             {
                 p.CategoryId = categoryId;
                 p.PermissionOverwrites = overwrites;

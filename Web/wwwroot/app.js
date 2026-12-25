@@ -6040,6 +6040,8 @@ function projectCard(p, mains = [], hasChildren = false) {
     "Don't see tickets of this project. A person named personally wins over a role, both ways: a hidden role doesn't affect someone added by name, a hidden person doesn't see it whatever their roles are. Role against role — hidden wins. The server owner and administrators can't be hidden from.");
   const inTicket = ticketButtonsEditor(p, () => members.value().length > 0, () => recipients.value().length > 0);
   const voiceCh = toggle(p.voiceChannel !== false, "Create a voice channel");
+  const abbreviation = h("input", { maxlength: "20", placeholder: "auto", value: p.abbreviation || "", style: "width:180px", "aria-label": "Project abbreviation" });
+  const channelNames = h("div", { class: "small", style: "margin-top:8px;overflow-wrap:anywhere" });
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
   const text = h("textarea", { maxlength: "4000", placeholder: "Markdown works. {applicant} = applicant mention, {project} = project name" });
@@ -6050,9 +6052,12 @@ function projectCard(p, mains = [], hasChildren = false) {
   const form = questionEditor(p);
   const autoClose = h("input", { type: "number", min: "2", max: "90", placeholder: "off", value: p.autoCloseDays ?? "", style: "width:100px" });
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
-    staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
+    parentKey: parentSel.value, abbreviation: abbreviation.value, staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
     formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients(),
     buttons: inTicket.value(), voiceChannel: voiceCh.cb.checked
+  }).then(r => {
+    channelNames.replaceChildren(...(r.channels || []).map(c => h("div", {}, h("b", {}, `#${c.name}`), c.button ? ` — ${c.button}` : "")));
+    return r.message;
   }), "Ticket message preview");
   // На вкладке Buttons — сама панель с кнопками; сообщение тикета под ней — для выбранной кнопки (сервер показывает первую из списка)
   const panelPreview = projectButtonsPreview(p, () => ({ name: nameIn.value.trim(), onPanel: recipients.onPanel(), buttons: recipients.value() }));
@@ -6083,7 +6088,7 @@ function projectCard(p, mains = [], hasChildren = false) {
     autoCloseDays: autoClose.value === "" ? null : Number(autoClose.value),
     parentKey: parentSel.value, openRoleIds: openRoles.value(), openRequireAll: requireAll.cb.checked,
     openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel(),
-    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), voiceChannel: voiceCh.cb.checked
+    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), voiceChannel: voiceCh.cb.checked, abbreviation: abbreviation.value
   });
   const tracker = track(`Project ${p.name}`, body, async () => {
     // Открыть раздел, где не хватает данных: причина подписана на месте
@@ -6130,6 +6135,8 @@ function projectCard(p, mains = [], hasChildren = false) {
   const channels = h("div", { class: "form-section" },
     h("div", { class: "field" }, fieldLabel("Channels of a ticket", "The text channel is always created: the ticket message with its buttons is there. Applies to new tickets."),
       voiceCh.el),
+    h("div", { class: "field" }, fieldLabel("Abbreviation in channel names", "Empty — made automatically: several words become their first letters, one word stays whole, repeated words are skipped. Sub-ticket buttons have their own abbreviation on the Buttons tab. Tickets that are already open keep their names."),
+      abbreviation, channelNames),
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Category for ticket channels", "Sub-projects without their own category use the main project's."), cat),
       h("div", { class: "field" }, fieldLabel("Auto-close after (days)", "Empty = never. The bot warns 24 h before closing; any message in the ticket resets the timer."), autoClose)));
@@ -6273,6 +6280,7 @@ function recipientEditor(p, onChange, inPanel = false) {
   let emojis = [];
   const make = r => {
     const name = h("input", { maxlength: "80", placeholder: "Button text", value: r.name || "", style: "flex:1 1 180px;min-width:0", "aria-label": "Button text" });
+    const abbreviation = h("input", { maxlength: "20", placeholder: "auto", value: r.abbreviation || "", style: "width:180px", "aria-label": "Button abbreviation" });
     const users = userListEditor(r.users || [], () => { roles.redraw(); error.textContent = ""; onChange(); });
     const roles = roleListEditor(r.roles || [], state.roles, () => { error.textContent = ""; onChange(); }, null, "➕ Add roles…", users);
     const color = h("select", { "aria-label": "Button color", style: "width:auto" }, BTN_COLORS.map(([k, l]) => h("option", { value: k }, l)));
@@ -6283,7 +6291,7 @@ function recipientEditor(p, onChange, inPanel = false) {
     const error = h("div", { class: "error-text small", role: "alert" });
     const access = accessEditor(r.access, onChange, "See this button's tickets without a ping and without the reviewers' buttons — in addition to the project's list.",
       "Don't see this button's tickets — in addition to the project's list. A person named personally wins over a role. The server owner and administrators can't be hidden from.");
-    const item = { access, error, id: r.id || null, name, users, roles, color, text, form, emoji: r.emoji || null };
+    const item = { access, error, id: r.id || null, name, abbreviation, users, roles, color, text, form, emoji: r.emoji || null };
     item.more = h("details", { class: "recipient-more", open: !!(r.text || r.ownForm) }, h("summary", {}, "Own text and questions"),
       h("div", { class: "field" }, h("label", {}, "Ticket text"), text), form.el);
     item.who = h("details", { class: "recipient-more", open: access.count() > 0 }, h("summary", {}, "Who else sees it, who doesn't"), access.el);
@@ -6310,6 +6318,7 @@ function recipientEditor(p, onChange, inPanel = false) {
           onclick: () => removeLocal(items, i, draw, "Button removed (after Save).") }, icon("trash-2", 15))),
       h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:wrap" }, r.emojiBox, r.color),
       h("div", { class: "field" }, h("label", {}, "Reviewers *"), r.roles.el, r.error),
+      h("div", { class: "field" }, fieldLabel("Abbreviation in channel names", "Empty — made automatically. Set your own if two buttons get the same one."), r.abbreviation),
       r.who, r.more)));
     add.disabled = items.length >= 25;
     onPanel.el.style.display = items.length ? "" : "none";
@@ -6342,7 +6351,7 @@ function recipientEditor(p, onChange, inPanel = false) {
       }
       return first ? first.message : null;
     },
-    value: () => items.map(r => ({ id: r.id, name: r.name.value.trim(), roleIds: r.roles.value(), userIds: r.users.value(), emoji: r.emoji,
+    value: () => items.map(r => ({ id: r.id, name: r.name.value.trim(), abbreviation: r.abbreviation.value, roleIds: r.roles.value(), userIds: r.users.value(), emoji: r.emoji,
       color: r.color.value, text: r.text.value, ownForm: r.form.enabled(), questions: r.form.value(), access: r.access.value() }))
   };
 }
@@ -10719,7 +10728,7 @@ const HELP = {
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
       "**Can see, no ping** and **Hidden from**: observers and exceptions, for the whole project or one button. Administrators always see every channel.",
       "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
-      "**Channels**: the text channel is always created, the voice channel can be switched off.",
+      "**Channels**: the text channel is always created, the voice channel can be switched off. Names are abbreviated (`wwm-pov-nc-nickname`); set your own abbreviation there or on the **Buttons** tab.",
       "**Auto-close** quiet tickets after N days (warning 24 h before).",
       "Members can also **apply from the site** (Member → Home → Apply)."
     ]]],

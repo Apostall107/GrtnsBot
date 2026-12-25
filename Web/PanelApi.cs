@@ -414,7 +414,7 @@ public static partial class PanelApi
 
     private static object RecipientDto(SocketGuild guild, TicketRecipient r) => new
     {
-        id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
+        id = r.Id, name = r.Name, abbreviation = r.Abbreviation, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
         emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto),
         access = AccessDto(guild, r.ViewerRoleIds, r.ViewerUserIds, r.HiddenRoleIds, r.HiddenUserIds)
     };
@@ -548,6 +548,8 @@ public static partial class PanelApi
         return (questions, null);
     }
 
+    private static string? CleanAbbreviation(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     /// <summary>Кнопки подтикетов из формы проекта.</summary>
     private static (List<TicketRecipient>? Recipients, string? Error) ParseRecipients(SocketGuild guild, TicketProject existing, List<RecipientBody> body)
     {
@@ -558,6 +560,7 @@ public static partial class PanelApi
             var label = (r.Name ?? "").Trim();
             if (label.Length is 0 or > TicketRecipient.MaxName) return (null, $"Button text: 1–{TicketRecipient.MaxName} characters.");
             if (recipients.Any(x => x.Name.Equals(label, StringComparison.OrdinalIgnoreCase))) return (null, $"Button \"{label}\" is listed twice.");
+            if (r.Abbreviation?.Trim().Length > TicketRecipient.MaxAbbreviation) return (null, $"Button \"{label}\": abbreviation — up to {TicketRecipient.MaxAbbreviation} characters.");
             var emoji = string.IsNullOrWhiteSpace(r.Emoji) ? null : r.Emoji.Trim();
             if (emoji is not null && !Emote.TryParse(emoji, out _) && !Emoji.TryParse(emoji, out _))
                 return (null, $"Button \"{label}\": use one emoji (😀) or a server emoji (<:name:id>).");
@@ -572,6 +575,7 @@ public static partial class PanelApi
             {
                 Id = known is not null && recipients.All(x => x.Id != known.Id) ? known.Id : IdGen.New(),
                 Name = label,
+                Abbreviation = r.Abbreviation is null ? known?.Abbreviation : CleanAbbreviation(r.Abbreviation),
                 RoleIds = ParseIds(r.RoleIds).Where(id => guild.GetRole(id) is not null).Distinct().Take(10).ToList(),
                 UserIds = ParseIds(r.UserIds).Distinct().Take(25).ToList(),
                 Emoji = emoji,
@@ -624,6 +628,7 @@ public static partial class PanelApi
                 access = AccessDto(guild, p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds),
                 buttons = TicketButton.Kinds.Select(k => ButtonDto(p, k)),
                 voiceChannel = p.VoiceChannel,
+                abbreviation = p.Abbreviation,
                 inactiveDeleteDays = p.InactiveDeleteDays,
                 inactiveCategoryId = p.InactiveCategoryId?.ToString(),
                 open = open.Count(t => t.ProjectKey == p.Key)
@@ -693,6 +698,7 @@ public static partial class PanelApi
             if (ticketPanels.CheckPanels(guildId, [new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }]) is { } tooMany)
                 return Error(tooMany);
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
+            if (body.Abbreviation?.Trim().Length > TicketRecipient.MaxAbbreviation) return Error($"Abbreviation: up to {TicketRecipient.MaxAbbreviation} characters.");
             if (body.InactiveDeleteDays is < 0 or > 3650) return Error("Delete inactive tickets: 1–3650 days (0 = never).");
             List<TicketButton>? buttons = null;
             if (body.Buttons is not null)
@@ -740,6 +746,7 @@ public static partial class PanelApi
                 (p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds) = access;
                 if (buttons is not null) p.Buttons = buttons;
                 p.VoiceChannel = body.VoiceChannel ?? p.VoiceChannel;
+                if (body.Abbreviation is { } abbreviation) p.Abbreviation = CleanAbbreviation(abbreviation);
                 p.InactiveDeleteDays = body.InactiveDeleteDays ?? p.InactiveDeleteDays;
                 if (body.InactiveCategoryId is { } ic) p.InactiveCategoryId = ParseId(ic) is { } icId && guild.GetCategoryChannel(icId) is not null ? icId : null;
                 p.Name = newName;
@@ -1758,13 +1765,13 @@ public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>?
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
     List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
     List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null, TicketAccessBody? Access = null, List<TicketButtonBody>? Buttons = null,
-    bool? VoiceChannel = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
+    bool? VoiceChannel = null, string? Abbreviation = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
 /// <summary>Наблюдатели (видят без пинга) и исключения (не видят) проекта или кнопки.</summary>
 public sealed record TicketAccessBody(List<string>? ViewerRoleIds, List<string>? ViewerUserIds, List<string>? HiddenRoleIds, List<string>? HiddenUserIds);
 public sealed record TicketButtonBody(string? Kind, bool Enabled, string? Label, string? Emoji, string? Color, string? Who, bool ToInactive);
 public sealed record RecipientBody(string? Id, string? Name, List<string>? RoleIds, List<string>? UserIds,
     string? Emoji = null, string? Color = null, string? Text = null, bool OwnForm = false, List<QuestionBody>? Questions = null,
-    TicketAccessBody? Access = null);
+    TicketAccessBody? Access = null, string? Abbreviation = null);
 public sealed record QuestionBody(string? Id, string? Label, string? Placeholder, bool Long, bool Required, int? MaxLength, bool Birthday = false);
 public sealed record ChannelBody(string? ChannelId);
 public sealed record UserBody(string? UserId);
