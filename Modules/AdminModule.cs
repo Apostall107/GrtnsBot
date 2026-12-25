@@ -562,7 +562,7 @@ public sealed class AdminModule(
             .WithColor(Color.Orange)
             .WithDescription(
                 $"Applicant: <@{t.UserId}>\n" +
-                $"Text: <#{t.TextChannelId}>\nVoice: <#{t.VoiceChannelId}>\n" +
+                $"Channel: <#{t.TextChannelId}>\n" + (t.VoiceChannelId == 0 || t.VoiceChannelId == t.TextChannelId ? "" : $"Voice: <#{t.VoiceChannelId}>\n") +
                 $"Opened: <t:{t.CreatedAt.ToUnixTimeSeconds()}:R>\n" +
                 (t.ApprovedBy is { } by ? $"✅ Approved by <@{by}>" : "⏳ Waiting for approval"))
             .Build();

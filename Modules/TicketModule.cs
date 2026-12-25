@@ -8,7 +8,7 @@ using LfgBot.Services;
 namespace LfgBot.Modules;
 
 [RequireContext(ContextType.Guild)]
-public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelService panels, AuditLog audit, TicketService tickets, UserDmStore prefs,
+public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelService panels, AuditLog audit, TicketService tickets, TicketMessageService messages, UserDmStore prefs,
     LfgProjectStore lfgProjects) : InteractionModuleBase<SocketInteractionContext>
 {
     private string NoAccessText => T("lfg.noAccess");
@@ -100,6 +100,13 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
+        // Один активный тикет в каждой тикет-системе, какая бы кнопка ни была нажата
+        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project) is { } open)
+        {
+            await RespondAsync(T("ticket.alreadyOpen", ("project", TicketRenderer.TicketName(project, open.Recipient)), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
+            return;
+        }
+
         // Есть кнопки подтикетов — сначала выбор
         if (project.Recipients.Count > 0 && project.Recipients.All(r => r.Id != recipientId))
         {
@@ -111,12 +118,6 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
         var recipient = project.Recipients.Find(r => r.Id == recipientId);
         recipientId = recipient?.Id; // null — кнопок у проекта нет (или убрали, пока выбор был открыт)
-
-        if (tickets.OpenTicket(Context.Guild, Context.User.Id, project, recipientId) is { } open)
-        {
-            await RespondAsync(T("ticket.alreadyOpen", ("project", TicketRenderer.TicketName(project, recipient)), ("channel", $"<#{open.TextChannelId}>")), ephemeral: true);
-            return;
-        }
 
         // Анкета включена — сначала окно с вопросами, тикет создаётся после отправки
         if (TicketService.QuestionsOf(project, recipientId).Count > 0)
@@ -130,7 +131,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             // Публичная панель: новый эфемерный ответ, сама панель не меняется
             await Component.DeferLoadingAsync(ephemeral: true);
             var (t, err) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord", recipientId);
-            await FollowupAsync(t is not null ? T("ticket.created", ("channel", $"<#{t.TextChannelId}>")) : $"❌ {err}", ephemeral: true);
+            await FollowupAsync(t is not null ? TicketService.OpenedText(t) : $"❌ {err}", ephemeral: true);
             return;
         }
 
@@ -138,7 +139,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, [], "discord", recipientId);
         await Component.ModifyOriginalResponseAsync(m =>
         {
-            m.Content = ticket is not null ? T("ticket.created", ("channel", $"<#{ticket.TextChannelId}>")) : $"❌ {error}";
+            m.Content = ticket is not null ? TicketService.OpenedText(ticket) : $"❌ {error}";
             m.Components = new ComponentBuilder().Build();
         });
     }
@@ -176,7 +177,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
 
         await DeferAsync(ephemeral: true);
         var (ticket, error) = await tickets.CreateAsync(Context.Guild, (IGuildUser)Context.User, project, answers, "discord", recipientId);
-        await FollowupAsync(ticket is not null ? T("ticket.created", ("channel", $"<#{ticket.TextChannelId}>")) : $"❌ {error}", ephemeral: true);
+        await FollowupAsync(ticket is not null ? TicketService.OpenedText(ticket) : $"❌ {error}", ephemeral: true);
     }
 
     // ================= Approve =================
@@ -185,7 +186,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     public async Task OnApprove(string ticketId)
     {
         var ticket = FindOwnTicket(ticketId);
-        if (ticket is null)
+        if (ticket is not { InactiveAt: null })
         {
             await RespondAsync(T("ticket.gone"), ephemeral: true);
             return;
@@ -198,9 +199,9 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        if (!IsStaff(project, ticket))
+        if (!CanPress(project, ticket, TicketButton.Approve))
         {
-            await RespondAsync(T("ticket.onlyStaffApprove", ("project", project.Name)), ephemeral: true);
+            await RespondAsync(T(project.MemberRoleIds.Count == 0 || ticket.Recipient is not null ? "ticket.onlyStaffPress" : "ticket.onlyStaffApprove", ("project", project.Name)), ephemeral: true);
             return;
         }
 
@@ -222,10 +223,10 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             var (dEmbeds, dComps) = TicketRenderer.TicketMessage(done, project);
             await Component.ModifyOriginalResponseAsync(m => { m.Embeds = dEmbeds; m.Components = dComps; });
             await FollowupAsync(T("ticket.doneMsg", ("applicant", $"<@{ticket.UserId}>"), ("by", $"<@{Context.User.Id}>")) + "\n" +
-                T("ticket.closingIn", ("seconds", (int)ApproveCloseDelay.TotalSeconds)),
+                TicketService.FinishText(Context.Guild.Id, project, TicketButton.Approve),
                 allowedMentions: new AllowedMentions { UserIds = [ticket.UserId] });
             if (await Context.Client.Rest.GetUserAsync(ticket.UserId) is { } u) await NotifyApprovedAsync(u, project, []);
-            _ = CloseAfterDelayAsync(done, Context.User, "approved", null);
+            tickets.FinishLater(done, TicketButton.Approve, Context.User, "approved", null);
             return;
         }
 
@@ -278,13 +279,10 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return;
         }
 
-        await FollowupAsync(T("ticket.closingIn", ("seconds", (int)ApproveCloseDelay.TotalSeconds)));
+        await FollowupAsync(TicketService.FinishText(Context.Guild.Id, project, TicketButton.Approve));
         await NotifyApprovedAsync(applicant, project, granted);
-        _ = CloseAfterDelayAsync(updated, Context.User, "approved", null);
+        tickets.FinishLater(updated, TicketButton.Approve, Context.User, "approved", null);
     }
-
-    /// <summary>Сколько ждать после Approve перед удалением каналов — чтобы все успели увидеть сообщение.</summary>
-    private static readonly TimeSpan ApproveCloseDelay = TimeSpan.FromSeconds(15);
 
     /// <summary>ЛС заявителю: каналы тикета сейчас исчезнут, а итог должен остаться у него.</summary>
     private async Task NotifyApprovedAsync(IUser applicant, TicketProject project, IEnumerable<ulong> roleIds)
@@ -305,19 +303,6 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
     }
 
-    private async Task CloseAfterDelayAsync(Ticket ticket, IUser by, string outcome, string? reason)
-    {
-        try
-        {
-            await Task.Delay(ApproveCloseDelay);
-            await tickets.CloseAsync(ticket, outcome, by, reason); // в архив + удалить каналы
-        }
-        catch (Exception)
-        {
-            // каналы могли удалить вручную — тикет уже убран из списка
-        }
-    }
-
     private static string Mentions(IEnumerable<ulong> roleIds) => string.Join(", ", roleIds.Select(r => $"<@&{r}>"));
 
     // ================= Close =================
@@ -325,9 +310,14 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     [ComponentInteraction("ticket:close:*")]
     public async Task OnClose(string ticketId)
     {
-        if (FindOwnTicket(ticketId) is null)
+        if (FindOwnTicket(ticketId) is not { } ticket)
         {
             await RespondAsync(T("ticket.gone"), ephemeral: true);
+            return;
+        }
+        if (!CanClose(ticket))
+        {
+            await RespondAsync(T("ticket.onlyStaffPress", ("project", store.FindProject(ticket.GuildId, ticket.ProjectKey)?.Name)), ephemeral: true);
             return;
         }
 
@@ -335,7 +325,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             .WithButton(T("ticket.close.confirm"), $"ticket:closeok:{ticketId}", ButtonStyle.Danger, new Emoji("🗑️"))
             .Build();
 
-        await RespondAsync(T("ticket.close.question"),
+        await RespondAsync(T(ClosesToInactive(ticket) ? "ticket.hide.question" : "ticket.close.question"),
             components: buttons, ephemeral: true);
     }
 
@@ -352,6 +342,11 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             });
             return;
         }
+        if (!CanClose(ticket)) // настройку могли поменять, пока был открыт вопрос
+        {
+            await RespondAsync(T("ticket.onlyStaffPress", ("project", store.FindProject(ticket.GuildId, ticket.ProjectKey)?.Name)), ephemeral: true);
+            return;
+        }
 
         await Component.UpdateAsync(m =>
         {
@@ -359,10 +354,100 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             m.Components = new ComponentBuilder().Build();
         });
 
-        audit.FromDiscord(Context.Guild.Id, Context.User, "tickets", "Closed ticket",
+        audit.FromDiscord(Context.Guild.Id, Context.User, "tickets", ClosesToInactive(ticket) ? "Finished ticket (inactive)" : "Closed ticket",
             $"{store.FindProject(ticket.GuildId, ticket.ProjectKey)?.Name ?? "Deleted project"} · applicant " +
             (Context.Guild.GetUser(ticket.UserId)?.DisplayName ?? ticket.UserId.ToString()));
-        await tickets.CloseAsync(ticket, "closed", Context.User, null);
+        // Неактивный тикет этой кнопкой удаляют совсем
+        if (ticket.InactiveAt is not null) await tickets.CloseAsync(ticket, "closed", Context.User, null);
+        else await tickets.FinishAsync(ticket, TicketButton.Close, "closed", Context.User, null);
+    }
+
+    private bool ClosesToInactive(Ticket ticket) => ticket.InactiveAt is null &&
+        store.FindProject(ticket.GuildId, ticket.ProjectKey)?.ButtonOf(TicketButton.Close).ToInactive == true;
+
+    private bool CanClose(Ticket ticket) => store.FindProject(ticket.GuildId, ticket.ProjectKey) is not { } project ||
+        (ticket.InactiveAt is null ? CanPress(project, ticket, TicketButton.Close) : IsStaff(project, ticket));
+
+    // ================= Взять в работу, позвать =================
+
+    [ComponentInteraction("ticket:claim:*")]
+    public async Task OnClaim(string ticketId)
+    {
+        if (await PressAsync(ticketId, TicketButton.Claim) is not var (ticket, project)) return;
+        await DeferAsync();
+        // Повторное нажатие тем же человеком — отказаться; другой ревьювер забирает тикет себе
+        var mine = ticket.ClaimedBy == Context.User.Id;
+        var updated = store.UpdateTicket(ticketId, t => t.ClaimedBy = mine ? null : Context.User.Id) ?? ticket;
+        var (embeds, comps) = TicketRenderer.TicketMessage(updated, project);
+        await Component.ModifyOriginalResponseAsync(m => { m.Embeds = embeds; m.Components = comps; });
+        await FollowupAsync(T(mine ? "ticket.released" : "ticket.claimed", ("user", $"<@{Context.User.Id}>")), allowedMentions: AllowedMentions.None);
+    }
+
+    [ComponentInteraction("ticket:ping:*")]
+    public async Task OnPingReviewers(string ticketId)
+    {
+        if (await PressAsync(ticketId, TicketButton.Ping) is not var (ticket, project) || !await CooldownAsync($"ping:{ticketId}", TimeSpan.FromMinutes(30))) return;
+        await DeferAsync(ephemeral: true);
+        if (!await messages.PingReviewersAsync(Context.Channel, ticket, project, Context.User.Id)) await FollowupAsync(T("ticket.noReviewers"), ephemeral: true);
+    }
+
+    [ComponentInteraction("ticket:call:*")]
+    public async Task OnCallApplicant(string ticketId)
+    {
+        if (await PressAsync(ticketId, TicketButton.Call) is not var (ticket, _) || !await CooldownAsync($"call:{ticketId}", TimeSpan.FromMinutes(10))) return;
+        await RespondAsync(T("ticket.callMsg", ("applicant", $"<@{ticket.UserId}>"), ("by", $"<@{Context.User.Id}>")),
+            allowedMentions: new AllowedMentions { UserIds = [ticket.UserId] });
+    }
+
+    /// <summary>Активный тикет и его проект, если кнопку можно нажать; иначе отвечает отказом и возвращает null.</summary>
+    private async Task<(Ticket Ticket, TicketProject Project)?> PressAsync(string ticketId, string button)
+    {
+        if (FindOwnTicket(ticketId) is not { InactiveAt: null } ticket || store.FindProject(ticket.GuildId, ticket.ProjectKey) is not { } project)
+        {
+            await RespondAsync(T("ticket.gone"), ephemeral: true);
+            return null;
+        }
+        if (CanPress(project, ticket, button)) return (ticket, project);
+        await RespondAsync(T("ticket.onlyStaffPress", ("project", project.Name)), ephemeral: true);
+        return null;
+    }
+
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> Pinged = new();
+
+    /// <summary>Чтобы кнопкой нельзя было заспамить пингами.</summary>
+    private async Task<bool> CooldownAsync(string key, TimeSpan pause)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var old in Pinged.Where(p => now - p.Value > TimeSpan.FromHours(1))) Pinged.TryRemove(old);
+        if (Pinged.TryGetValue(key, out var last) && now - last < pause)
+        {
+            await RespondAsync(T("ticket.pingWait", ("time", $"<t:{(last + pause).ToUnixTimeSeconds()}:R>")), ephemeral: true);
+            return false;
+        }
+        Pinged[key] = now;
+        return true;
+    }
+
+    /// <summary>Вернуть неактивный тикет в работу (его канал видят только администраторы).</summary>
+    [ComponentInteraction("ticket:reopen:*")]
+    public async Task OnReopen(string ticketId)
+    {
+        if (FindOwnTicket(ticketId) is not { InactiveAt: not null } ticket || store.FindProject(ticket.GuildId, ticket.ProjectKey) is not { } project)
+        {
+            await RespondAsync(T("ticket.gone"), ephemeral: true);
+            return;
+        }
+        if (!IsStaff(project, ticket))
+        {
+            await RespondAsync(T("ticket.onlyStaffPress", ("project", project.Name)), ephemeral: true);
+            return;
+        }
+        await DeferAsync(ephemeral: true);
+        var error = await tickets.ReopenAsync(Context.Guild, ticket);
+        if (error is null)
+            audit.FromDiscord(Context.Guild.Id, Context.User, "tickets", "Returned inactive ticket",
+                $"{project.Name} · applicant {(Context.Guild.GetUser(ticket.UserId)?.DisplayName ?? ticket.UserId.ToString())}");
+        await FollowupAsync(error is null ? TicketService.OpenedText(store.FindTicket(ticketId) ?? ticket) : $"❌ {error}", ephemeral: true);
     }
 
     // ================= Deny =================
@@ -377,9 +462,9 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             await RespondAsync(T("ticket.gone"), ephemeral: true);
             return;
         }
-        if (!IsStaff(project, ticket))
+        if (!CanPress(project, ticket, TicketButton.Deny))
         {
-            await RespondAsync(T("ticket.onlyStaffDeny", ("project", project.Name)), ephemeral: true);
+            await RespondAsync(T(ticket.Recipient is not null ? "ticket.onlyStaffPress" : "ticket.onlyStaffDeny", ("project", project.Name)), ephemeral: true);
             return;
         }
         if (ticket.ApprovedBy is not null)
@@ -395,7 +480,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
     {
         var ticket = FindOwnTicket(ticketId);
         var project = ticket is null ? null : store.FindProject(ticket.GuildId, ticket.ProjectKey);
-        if (ticket is null || project is null || !IsStaff(project, ticket))
+        if (ticket is null || project is null || !CanPress(project, ticket, TicketButton.Deny))
         {
             await RespondAsync(T("ticket.gone"), ephemeral: true);
             return;
@@ -406,16 +491,20 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
 
         await RespondAsync(T("ticket.deniedMsg", ("applicant", $"<@{ticket.UserId}>"), ("by", $"<@{Context.User.Id}>")) +
                            (reason is null ? "" : "\n" + T("ticket.reason", ("reason", Format.Sanitize(reason)))) +
-                           "\n" + T("ticket.closingIn", ("seconds", (int)ApproveCloseDelay.TotalSeconds)),
+                           "\n" + TicketService.FinishText(Context.Guild.Id, project, TicketButton.Deny),
             allowedMentions: new AllowedMentions { UserIds = [ticket.UserId] });
         audit.FromDiscord(Context.Guild.Id, Context.User, "tickets", "Denied ticket",
             $"{project.Name} · applicant {(Context.Guild.GetUser(ticket.UserId)?.DisplayName ?? ticket.UserId.ToString())}" +
             (reason is null ? "" : $" · {reason}"));
         await tickets.NotifyDeniedAsync(ticket, project, reason);
-        _ = CloseAfterDelayAsync(ticket, Context.User, "denied", reason);
+        tickets.FinishLater(ticket, TicketButton.Deny, Context.User, "denied", reason);
     }
 
     // ================= Хелперы =================
+
+    /// <summary>Администраторы и владелец бота могут нажать любую кнопку — иначе тикет без доступных ревьюверов не закончить.</summary>
+    private bool CanPress(TicketProject project, Ticket ticket, string button) => botOwner.Is(Context.User.Id) ||
+        (Context.User is IGuildUser user && (user.GuildPermissions.Administrator || TicketService.CanPress(project, ticket, button, user)));
 
     private bool IsStaff(TicketProject project, Ticket ticket) =>
         botOwner.Is(Context.User.Id) ||

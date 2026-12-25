@@ -11,19 +11,41 @@ public sealed class TicketMessageService(DiscordSocketClient client, TicketStore
     /// <summary>Скольких последних сообщений канала хватает, чтобы найти сообщение тикета.</summary>
     private const int SearchLimit = 100;
 
-    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и ревьюверов кнопки подтикета (без неё — всего руководства).</summary>
+    /// <summary>Отправляет в канал тикета сообщение с кнопками и пингом заявителя и ревьюверов кнопки подтикета (без неё — всего руководства). Наблюдатели и исключения не пингуются.</summary>
     public async Task PostAsync(ITextChannel channel, Ticket ticket, TicketProject project)
     {
         var (embeds, comps) = TicketRenderer.TicketMessage(ticket, project);
-        // Заявитель может сам быть в руководстве: Discord отклоняет сообщение, если id в allowedMentions повторяется
-        var staff = (ticket.Recipient?.UserIds ?? project.StaffUserIds).Where(u => u != ticket.UserId).Distinct().ToList();
-        var roles = (ticket.Recipient?.RoleIds ?? project.StaffRoleIds).Distinct().ToList();
+        var (roles, staff) = ReviewersOf(ticket, project);
         string? pings = Tx.Get(ticket.GuildId, "ticket.msg.pings", ("applicant", $"<@{ticket.UserId}>"),
             ("leadership", string.Join(" ", roles.Select(r => $"<@&{r}>").Concat(staff.Select(u => $"<@{u}>")))));
         if (string.IsNullOrWhiteSpace(pings)) pings = null;
         var message = await channel.SendMessageAsync(pings, embeds: embeds, components: comps,
             allowedMentions: new AllowedMentions { UserIds = [ticket.UserId, .. staff], RoleIds = roles });
         store.UpdateTicket(ticket.Id, t => t.MessageId = message.Id);
+    }
+
+    /// <summary>Кого пинговать как ревьюверов: роли и люди кнопки подтикета (без неё — руководство), без исключённых и самого заявителя.</summary>
+    private (List<ulong> Roles, List<ulong> Users) ReviewersOf(Ticket ticket, TicketProject project)
+    {
+        var guild = client.GetGuild(ticket.GuildId);
+        var r = TicketAccess.Current(project, ticket.Recipient);
+        // Заявитель может сам быть в руководстве: Discord отклоняет сообщение, если id в allowedMentions повторяется
+        var users = (r?.UserIds ?? project.StaffUserIds).Where(u => u != ticket.UserId &&
+            !TicketAccess.IsHidden(project, r, u, guild?.GetUser(u)?.Roles.Select(x => x.Id) ?? [])).Distinct().ToList();
+        return ((r?.RoleIds ?? project.StaffRoleIds).Except(TicketAccess.HiddenRoles(project, r)).ToList(), users);
+    }
+
+    /// <summary>Позвать ревьюверов ещё раз. false — звать некого.</summary>
+    public async Task<bool> PingReviewersAsync(IMessageChannel channel, Ticket ticket, TicketProject project, ulong byId)
+    {
+        var (roles, users) = ReviewersOf(ticket, project);
+        // Тикет уже взяли в работу — зовём того, кто его разбирает
+        if (ticket.ClaimedBy is { } claimed && claimed != byId) (roles, users) = ([], [claimed]);
+        if (roles.Count + users.Count == 0) return false;
+        await channel.SendMessageAsync(Tx.Get(ticket.GuildId, "ticket.pingMsg", ("by", $"<@{byId}>"),
+                ("reviewers", string.Join(" ", roles.Select(r => $"<@&{r}>").Concat(users.Select(u => $"<@{u}>"))))),
+            allowedMentions: new AllowedMentions { UserIds = users, RoleIds = roles });
+        return true;
     }
 
     /// <summary>Тикет без сообщения с кнопками (не отправилось при создании): найти его в канале, а если нет — отправить.</summary>
@@ -88,10 +110,10 @@ public sealed class TicketMessageService(DiscordSocketClient client, TicketStore
         return true;
     }
 
-    /// <summary>Для тикетов, созданных до сохранения MessageId: сообщение бота с кнопкой Approve этого тикета. Complete — просмотрен весь канал.</summary>
+    /// <summary>Для тикетов, созданных до сохранения MessageId: сообщение бота с кнопкой этого тикета. Complete — просмотрен весь канал.</summary>
     private async Task<(IUserMessage? Message, bool Complete)> FindTicketMessageAsync(ITextChannel channel, Ticket ticket)
     {
-        var approveId = $"ticket:approve:{ticket.Id}";
+        var suffix = $":{ticket.Id}";
         var messages = (await channel.GetMessagesAsync(SearchLimit).FlattenAsync()).ToList();
         var message = messages
             .OfType<IUserMessage>()
@@ -100,7 +122,7 @@ public sealed class TicketMessageService(DiscordSocketClient client, TicketStore
                 .OfType<ActionRowComponent>()
                 .SelectMany(r => r.Components)
                 .OfType<ButtonComponent>()
-                .Any(b => b.CustomId == approveId));
+                .Any(b => b.CustomId is { } id && id.StartsWith("ticket:") && id.EndsWith(suffix)));
         return (message, messages.Count < SearchLimit);
     }
 }

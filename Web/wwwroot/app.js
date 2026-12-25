@@ -3862,7 +3862,7 @@ async function quickSearch() {
     searchCache.at = Date.now(); searchCache.guild = state.guildId;
     const [groups, tickets] = await Promise.all([
       can("lfg") ? gApi("GET", "/lfg/groups").catch(() => []) : [],
-      can("tickets") ? gApi("GET", "/tickets/open").catch(() => []) : []]);
+      can("tickets") ? gApi("GET", "/tickets/open").then(l => l.filter(t => !t.inactiveAt)).catch(() => []) : []]);
     searchCache.groups = groups; searchCache.tickets = tickets;
     draw();
   }
@@ -5824,6 +5824,22 @@ async function pageTickets(main) {
   try {
     let open = await gApi("GET", "/tickets/open");
     if (project) open = open.filter(t => t.project === project.name);
+    const inactive = open.filter(t => t.inactiveAt).sort((a, b) => b.inactiveAt - a.inactiveAt);
+    open = open.filter(t => !t.inactiveAt);
+    if (inactive.length) openBody.closest(".card").after(h("div", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", {}, `Inactive tickets (${inactive.length})`)),
+      h("p", { class: "muted small" }, "Finished and hidden from everyone. A ticket comes back when its applicant opens it again, or with Return here."),
+      h("div", { class: "table-wrap" }, h("table", { class: "table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Applicant"), h("th", {}, "Project"), h("th", {}, "Inactive since"), h("th", {}, "Deleted"), h("th", {}))),
+        h("tbody", {}, inactive.map(t => {
+          const a = ticketActions(t);
+          return h("tr", {}, h("td", {}, member(t.applicant)), h("td", {}, t.project, t.recipient ? h("div", { class: "muted small" }, t.recipient) : null),
+            h("td", { title: new Date(t.inactiveAt).toLocaleString() }, fmtRelative(t.inactiveAt)),
+            // Скоро удалится — подсветить: предупреждений в Discord нет
+            h("td", { title: t.deletesAt ? new Date(t.deletesAt).toLocaleString() : "" }, !t.deletesAt ? "never" : t.deletesAt - Date.now() < 3 * 864e5
+              ? h("span", { class: "badge lock" }, icon("clock", 12), t.deletesAt < Date.now() ? "within an hour" : fmtRelative(t.deletesAt)) : fmtRelative(t.deletesAt)),
+            h("td", { class: "actions" }, h("div", { class: "row-actions" }, a.back, a.more)));
+        }))))));
     // Row: Approve / Deny + "⋯" (Open, Force close). Click the row → the ticket card with the form answers.
     openBody.replaceChildren(open.length ? h("div", { class: "table-wrap" }, h("table", { class: "table clickable-rows" },
       h("thead", {}, h("tr", {}, h("th", {}, "Applicant"), h("th", {}, "Project"), h("th", {}, "Status"), h("th", {}, "Opened"), h("th", {}))),
@@ -5846,21 +5862,29 @@ const ticketStatus = t => t.approvedBy ? h("span", { class: "badge ok" }, icon("
 function ticketActions(t, after) {
   const tid = encodeURIComponent(t.id);
   const done = () => { if (after) after(); refresh(); };
-  const approve = t.approvedBy ? null : h("button", { class: "btn sm" }, icon("check", 15), "Approve");
+  const back = t.inactiveAt ? h("button", { class: "btn sm" }, icon("repeat", 15), "Return") : null;
+  if (back) back.addEventListener("click", async () => {
+    if (await act(back, () => gApi("POST", `/tickets/open/${tid}/reopen`), "The ticket is open again, reviewers are pinged.") !== undefined) done();
+  });
+  const approveName = t.hasRoles === false ? "Done" : "Approve";
+  const ends = hides => hides ? "is hidden (inactive) in 15 seconds" : "closes in 15 seconds";
+  const approve = t.approvedBy || t.inactiveAt ? null : h("button", { class: "btn sm" }, icon("check", 15), approveName);
   if (approve) approve.addEventListener("click", async () => {
-    if (!await confirmDialog(`Approve ${t.applicant.name}?`, `They get the roles of ${t.project}, a DM, and the ticket closes in 15 seconds.`, "Approve", false)) return;
+    if (!await (t.hasRoles === false
+      ? confirmDialog(`Finish the ticket of ${t.applicant.name}?`, `They get a DM, and the ticket ${ends(t.approveHides)}.`, "Done", false)
+      : confirmDialog(`Approve ${t.applicant.name}?`, `They get the roles of ${t.project}, a DM, and the ticket ${ends(t.approveHides)}.`, "Approve", false))) return;
     const res = await act(approve, () => gApi("POST", `/tickets/open/${tid}/approve`));
     if (res === undefined) return;
-    toast(res.closed ? "Approved — roles given, the ticket closes in 15 seconds." : res.warning, res.closed ? "ok" : "warn");
+    toast(res.closed ? `${t.hasRoles === false ? "Done" : "Approved — roles given"}, the ticket ${ends(t.approveHides)}.` : res.warning, res.closed ? "ok" : "warn");
     done();
   });
-  const deny = t.approvedBy ? null : h("button", { class: "btn secondary sm" }, icon("x", 15), "Deny");
+  const deny = t.approvedBy || t.inactiveAt || t.hasRoles === false ? null : h("button", { class: "btn secondary sm" }, icon("x", 15), "Deny");
   if (deny) deny.addEventListener("click", () => {
     const d = dialog();
     const reason = h("textarea", { maxlength: "500", placeholder: "Optional — sent to the applicant by DM", style: "min-height:100px" });
     const ok = h("button", { class: "btn danger" }, icon("x", 15), "Deny application");
     ok.addEventListener("click", async () => {
-      const res = await act(ok, () => gApi("POST", `/tickets/open/${tid}/deny`, { reason: reason.value }), "Denied — DM sent, the ticket closes in 15 seconds.");
+      const res = await act(ok, () => gApi("POST", `/tickets/open/${tid}/deny`, { reason: reason.value }), `Denied — DM sent, the ticket ${ends(t.denyHides)}.`);
       if (res !== undefined) { d.close(); done(); }
     });
     d.replaceChildren(h("h2", {}, `Deny ${t.applicant.name}?`),
@@ -5871,12 +5895,12 @@ function ticketActions(t, after) {
   });
   const more = menuButton([
     { icon: "external-link", label: "Open in Discord", href: t.jumpUrl },
-    { icon: "trash-2", label: "Force close", danger: true, onclick: async () => {
-      if (!await confirmDialog("Close this ticket?", `The ticket channels of ${t.applicant.name} will be deleted (no outcome is recorded).`, "Close ticket")) return;
-      if (await act(null, () => gApi("POST", `/tickets/open/${tid}/close`), "Ticket closed.") !== undefined) done();
+    { icon: "trash-2", label: t.inactiveAt ? "Delete now" : "Force close", danger: true, onclick: async () => {
+      if (!await confirmDialog(t.inactiveAt ? "Delete this ticket?" : "Close this ticket?", `The ticket channels of ${t.applicant.name} will be deleted${t.inactiveAt ? " with the chat" : " (no outcome is recorded)"}.`, t.inactiveAt ? "Delete" : "Close ticket")) return;
+      if (await act(null, () => gApi("POST", `/tickets/open/${tid}/close`), t.inactiveAt ? "Ticket deleted." : "Ticket closed.") !== undefined) done();
     } }
   ]);
-  return { approve, deny, more };
+  return { approve, deny, back, more };
 }
 
 /** Ticket card: who, project, status, form answers and the actions. */
@@ -6010,8 +6034,20 @@ function projectCard(p, mains = [], hasChildren = false) {
   const syncRequireAll = () => { requireAll.el.style.display = openRoles.value().length >= 2 ? "" : "none"; };
   syncRequireAll();
   const staff = roleListEditor(p.staffRoles, state.roles, () => preview.refresh(), null, "➕ Add roles…", staffUsers);
-  const members = roleListEditor(p.memberRoles, state.roles, () => preview.refresh());
-  const recipients = recipientEditor(p, () => { syncButtons(); preview.refresh(); });
+  const members = roleListEditor(p.memberRoles, state.roles, () => { inTicket.redraw(); preview.refresh(); });
+  const recipients = recipientEditor(p, () => { syncButtons(); inTicket.redraw(); preview.refresh(); });
+  const who = accessEditor(p.access, null, "See every ticket of this project, but aren't pinged and can't use the reviewers' buttons.",
+    "Don't see tickets of this project. A person named personally wins over a role, both ways: a hidden role doesn't affect someone added by name, a hidden person doesn't see it whatever their roles are. Role against role — hidden wins. The server owner and administrators can't be hidden from.");
+  const inTicket = ticketButtonsEditor(p, () => members.value().length > 0, () => recipients.value().length > 0);
+  const textCh = toggle(p.textChannel !== false, "Create a text channel");
+  const voiceCh = toggle(p.voiceChannel !== false, "Create a voice channel");
+  const channelError = h("div", { class: "error-text small", role: "alert" });
+  const checkChannels = () => {
+    const none = !textCh.cb.checked && !voiceCh.cb.checked;
+    channelError.textContent = none ? "Choose at least one: text or voice." : "";
+    return none ? "choose at least one channel: text or voice." : null;
+  };
+  for (const c of [textCh.cb, voiceCh.cb]) c.addEventListener("change", checkChannels);
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
   const text = h("textarea", { maxlength: "4000", placeholder: "Markdown works. {applicant} = applicant mention, {project} = project name" });
@@ -6023,7 +6059,8 @@ function projectCard(p, mains = [], hasChildren = false) {
   const autoClose = h("input", { type: "number", min: "2", max: "90", placeholder: "off", value: p.autoCloseDays ?? "", style: "width:100px" });
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
     staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
-    formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients()
+    formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients(),
+    buttons: inTicket.value(), voiceChannel: textCh.cb.checked && voiceCh.cb.checked
   }), "Ticket message preview");
   // На вкладке Buttons — сама панель с кнопками; сообщение тикета под ней — для выбранной кнопки (сервер показывает первую из списка)
   const panelPreview = projectButtonsPreview(p, () => ({ name: nameIn.value.trim(), onPanel: recipients.onPanel(), buttons: recipients.value() }));
@@ -6053,10 +6090,14 @@ function projectCard(p, mains = [], hasChildren = false) {
     formEnabled: form.enabled(), questions: form.value(), name: nameIn.value,
     autoCloseDays: autoClose.value === "" ? null : Number(autoClose.value),
     parentKey: parentSel.value, openRoleIds: openRoles.value(), openRequireAll: requireAll.cb.checked,
-    openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel()
+    openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel(),
+    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), textChannel: textCh.cb.checked, voiceChannel: voiceCh.cb.checked
   });
   const tracker = track(`Project ${p.name}`, body, async () => {
-    const missing = recipients.check();
+    // Открыть раздел, где не хватает данных: причина подписана на месте
+    const problem = [["buttons", recipients.check], ["inticket", inTicket.check], ["channels", checkChannels]].find(([, check]) => check());
+    if (problem) tabs.nav.querySelector(`[data-k="${problem[0]}"]`).click();
+    const missing = problem && problem[1]();
     if (missing) { toast(`${p.name} — ${missing}`, "error"); return false; }
     const res = await act(save, () => gApi("PUT", `/tickets/projects/${encodeURIComponent(p.key)}`, body()));
     if (res === undefined) return false;
@@ -6083,8 +6124,9 @@ function projectCard(p, mains = [], hasChildren = false) {
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Who can open", (p.parentKey ? "Empty — members of the main project (its Approve roles) and its leadership." : "Empty — everyone.") +
           " Only people and no roles — only those people. The applicant always sees their own ticket."), openRoles.el, requireAll.el),
-      h("div", { class: "field" }, fieldLabel("Leadership", "See ALL ticket channels of this project, get pinged, can Approve / Done. Roles and/or separate people (e.g. a mentor). Changes apply to new tickets. Someone who should see only their own tickets is a reviewer in the Buttons tab instead."),
+      h("div", { class: "field" }, fieldLabel("Leadership", "See ALL ticket channels of this project, get pinged, can Approve / Done. Roles and/or separate people (e.g. a mentor). Changes apply to open tickets too. Someone who should see only their own tickets is a reviewer in the Buttons tab instead."),
         staff.el)),
+    who.el,
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Roles given on Approve", "Empty — the ticket isn't about a role (e.g. a mentor reviews your POV): it gets ✅ Done instead of Approve / Deny."), members.el),
       h("div", { class: "field" }, fieldLabel("Main project", hasChildren ? "It has sub-projects, so it stays a main project."
@@ -6094,6 +6136,8 @@ function projectCard(p, mains = [], hasChildren = false) {
       h("div", { class: "row", style: "justify-content:flex-end" }, counter)));
   const formPanel = h("div", { class: "form-section" }, form.el);
   const channels = h("div", { class: "form-section" },
+    h("div", { class: "field" }, fieldLabel("Channels of a ticket", "At least one. Without a text channel the ticket message with its buttons is in the voice channel's chat. Applies to new tickets."),
+      textCh.el, voiceCh.el, channelError),
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Category for ticket channels", "Sub-projects without their own category use the main project's."), cat),
       h("div", { class: "field" }, fieldLabel("Auto-close after (days)", "Empty = never. The bot warns 24 h before closing; any message in the ticket resets the timer."), autoClose)));
@@ -6102,6 +6146,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   const tabs = sectionTabs([
     ["access", "key-round", "Access", access],
     ["buttons", "users-round", "Buttons", h("div", { class: "form-section" }, recipients.el), rCount ? String(rCount) : null],
+    ["inticket", "sliders-horizontal", "In the ticket", h("div", { class: "form-section" }, inTicket.el)],
     ["message", "message-square-text", "Message", message],
     ["form", "clipboard-list", "Form", formPanel, p.formEnabled && qCount ? String(qCount) : null],
     ["channels", "folder", "Channels", channels]
@@ -6125,6 +6170,108 @@ function projectCard(p, mains = [], hasChildren = false) {
   return tracker.attach(h("div", { class: "editor-layout", style: "margin-bottom:16px" }, card, h("div", { class: "editor-preview" }, panelPreview.el, preview.el)));
 }
 
+/** Наблюдатели (видят без пинга) и исключения (не видят) — для проекта и для отдельной кнопки. */
+function accessEditor(a, onChange, viewHint, hideHint) {
+  a = a || {};
+  const list = (roles, users) => {
+    const people = userListEditor(users || [], () => { ed.redraw(); if (onChange) onChange(); });
+    const ed = roleListEditor(roles || [], state.roles, onChange, null, "➕ Add roles…", people);
+    return { ed, people };
+  };
+  const view = list(a.viewerRoles, a.viewerUsers), hide = list(a.hiddenRoles, a.hiddenUsers);
+  return {
+    el: h("div", { class: "grid2" },
+      h("div", { class: "field" }, fieldLabel("Can see, no ping", viewHint), view.ed.el),
+      h("div", { class: "field" }, fieldLabel("Hidden from", hideHint), hide.ed.el)),
+    count: () => view.ed.value().length + view.people.count() + hide.ed.value().length + hide.people.count(),
+    value: () => ({ viewerRoleIds: view.ed.value(), viewerUserIds: view.people.value(), hiddenRoleIds: hide.ed.value(), hiddenUserIds: hide.people.value() })
+  };
+}
+
+/**
+ * Кнопки внутри тикета: показывать ли, текст, вид, кто нажимает и что потом с тикетом (удалить каналы или сделать неактивным),
+ * срок удаления и категория неактивных. hasRoles() — есть ли роли на Approve: без них вместо Approve / Deny одна кнопка Done;
+ * hasReviewers() — есть ли кнопки подтикетов со своими ревьюверами.
+ */
+function ticketButtonsEditor(p, hasRoles, hasReviewers) {
+  const FINISH = ["approve", "deny", "close"];
+  const of = kind => (p.buttons || []).find(b => b.kind === kind) || { kind, enabled: FINISH.includes(kind), toInactive: false };
+  const NOTE = { claim: "Take in work — shows who is reviewing", ping: "Ping reviewers — once in 30 minutes", call: "Call applicant — once in 10 minutes" };
+  let emojis = [];
+  const rows = [...FINISH, "claim", "ping", "call"].map(kind => {
+    const b = of(kind);
+    const on = h("input", { type: "checkbox", class: "switch", checked: b.enabled });
+    const title = h("b", {});
+    const label = h("input", { maxlength: "80", value: b.label || "", "aria-label": "Button text", style: "flex:1 1 160px;min-width:0" });
+    const color = h("select", { "aria-label": "Button color", style: "width:auto" }, h("option", { value: "" }, "Default color"), BTN_COLORS.map(([k, l]) => h("option", { value: k }, l)));
+    color.value = b.color || "";
+    const then = h("select", { "aria-label": "What happens to the ticket" }, h("option", { value: "" }, "Close and delete the channels"), h("option", { value: "1" }, "Make inactive (hide, keep the channel)"));
+    then.value = b.toInactive ? "1" : "";
+    const press = h("select", { "aria-label": "Who can press it" }, h("option", { value: "reviewers" }), h("option", { value: "staff" }, "Reviewers and leadership"), h("option", { value: "anyone" }, "Anyone who sees the ticket"));
+    // Не выбрано — по умолчанию: ревьюверы; Close без ревьюверов и «позвать ревьюверов» — любой (как TicketProject.PressedBy)
+    const usual = () => kind === "ping" || (kind === "close" && !hasReviewers()) ? "anyone" : "reviewers";
+    let who = b.who || null;
+    press.addEventListener("change", () => { who = press.value === usual() ? null : press.value; });
+    const row = { kind, on, label, color, then, who: () => who, emoji: b.emoji || null, emojiBox: h("div", {}) };
+    row.drawEmoji = () => { const f = emojiField(row.emoji, emojis, () => { row.emoji = f.value(); }); row.emojiBox.replaceChildren(f.el); };
+    row.drawEmoji();
+    const pressField = h("div", { class: "field" }, h("label", {}, "Who can press it"), press);
+    const more = h("div", {}, h("div", { class: "row", style: "gap:6px;margin:8px 0;flex-wrap:wrap" }, label, row.emojiBox, color),
+      h("div", { class: "grid2" }, FINISH.includes(kind) ? h("div", { class: "field" }, h("label", {}, "Then the ticket"), then) : null, pressField));
+    row.el = h("div", { class: "recipient-row" }, h("label", { class: "row", style: "gap:8px" }, on, title), more);
+    row.sync = () => {
+      const roles = hasRoles(), name = { approve: roles ? "Approve" : "Done", deny: "Deny", close: "Close", claim: "Take in work", ping: "Ping reviewers", call: "Call applicant" }[kind];
+      title.textContent = NOTE[kind] || name + (kind === "approve" && roles ? " — gives the roles" : kind === "deny" ? " — asks for a reason" : "");
+      label.placeholder = `${name} (default text)`;
+      row.el.style.display = kind === "deny" && !roles ? "none" : "";
+      more.style.display = on.checked ? "" : "none";
+      press.options[0].textContent = hasReviewers() ? "Only the reviewers" : "Leadership";
+      press.options[1].hidden = press.options[1].disabled = !hasReviewers(); // без ревьюверов это то же руководство
+      // Выдачу ролей и отказ «любому» не доверить
+      press.options[2].hidden = press.options[2].disabled = kind === "deny" || (kind === "approve" && roles);
+      press.value = who || usual();
+      if (press.selectedOptions[0]?.disabled) press.value = "reviewers";
+    };
+    on.addEventListener("change", redraw);
+    then.addEventListener("change", redraw);
+    return row;
+  });
+  gApi("GET", "/tickets/emojis").then(list => { emojis = list; rows.forEach(r => r.drawEmoji()); }).catch(() => { /* unicode only */ });
+  const error = h("div", { class: "error-text small", role: "alert" });
+  // Срок хранится в днях; показываем в самых крупных целых единицах
+  const total = p.inactiveDeleteDays ?? 30;
+  const unit = h("select", { "aria-label": "Unit", style: "width:auto" }, [["1", "days"], ["7", "weeks"], ["30", "months (30 days)"]].map(([v, l]) => h("option", { value: v }, l)));
+  unit.value = total && total % 30 === 0 ? "30" : total && total % 7 === 0 ? "7" : "1";
+  const amount = h("input", { type: "number", min: "1", max: "3650", placeholder: "never", value: total ? total / Number(unit.value) : "", style: "width:100px", "aria-label": "Delete inactive tickets after" });
+  const days = () => Math.max(0, Math.round(Number(amount.value) || 0)) * Number(unit.value);
+  const shown = r => r.on.checked && FINISH.includes(r.kind) && (r.kind !== "deny" || hasRoles());
+  const period = h("div", { class: "field", style: "margin-top:14px" }, fieldLabel("Delete inactive tickets after",
+    "Counted from the moment the ticket became inactive; returning it resets the time. Empty = never. The form answers and the outcome stay in the archive, the chat is deleted."),
+    h("div", { class: "row", style: "gap:6px" }, amount, unit));
+  const cat = channelSelect("categories", "Default category “Inactive tickets” (created automatically)");
+  if (p.inactiveCategoryId) cat.value = p.inactiveCategoryId;
+  const place = h("div", { class: "field" }, fieldLabel("Category for inactive tickets", "Inactive tickets move here, hidden from everyone, and move back when they return. Sub-projects without their own category use the main project's."), cat);
+  function redraw() {
+    rows.forEach(r => r.sync());
+    period.style.display = place.style.display = rows.some(r => shown(r) && r.then.value) ? "" : "none";
+    if (rows.some(shown)) error.textContent = "";
+  }
+  redraw();
+  return {
+    el: h("div", {}, h("div", { class: "small", style: "margin-bottom:10px" },
+      "Only the buttons switched on are shown in the ticket. ", h("b", {}, "Inactive"), " — the ticket is hidden from everyone; when the applicant opens the same ticket again, it comes back with a new message and ping."),
+      rows.map(r => r.el), error, period, place),
+    redraw, days, category: () => cat.value || "",
+    check: () => {
+      const message = !rows.some(shown) ? "leave at least one of Approve / Done, Deny or Close — otherwise nobody can finish the ticket." : days() > 3650 ? "delete inactive tickets: up to 3650 days." : null;
+      error.textContent = message ? message[0].toUpperCase() + message.slice(1) : "";
+      return message;
+    },
+    value: () => rows.map(r => ({ kind: r.kind, enabled: r.on.checked, label: r.label.value.trim() || null, emoji: r.emoji, color: r.color.value || null,
+      who: r.who(), toInactive: r.then.value === "1" }))
+  };
+}
+
 /**
  * Кнопки подтикетов проекта: название, эмодзи, цвет, ревьюверы (роли и/или люди), по желанию свой текст и анкета.
  * Заявитель выбирает кнопку; её тикеты видят только её ревьюверы и руководство проекта.
@@ -6142,9 +6289,12 @@ function recipientEditor(p, onChange, inPanel = false) {
     text.value = r.text || "";
     const form = questionEditor({ questions: r.questions, formEnabled: r.ownForm }, "Own questions for this button (off — the project's form; on without questions — no form)");
     const error = h("div", { class: "error-text small", role: "alert" });
-    const item = { error, id: r.id || null, name, users, roles, color, text, form, emoji: r.emoji || null };
+    const access = accessEditor(r.access, onChange, "See this button's tickets without a ping and without the reviewers' buttons — in addition to the project's list.",
+      "Don't see this button's tickets — in addition to the project's list. A person named personally wins over a role. The server owner and administrators can't be hidden from.");
+    const item = { access, error, id: r.id || null, name, users, roles, color, text, form, emoji: r.emoji || null };
     item.more = h("details", { class: "recipient-more", open: !!(r.text || r.ownForm) }, h("summary", {}, "Own text and questions"),
       h("div", { class: "field" }, h("label", {}, "Ticket text"), text), form.el);
+    item.who = h("details", { class: "recipient-more", open: access.count() > 0 }, h("summary", {}, "Who else sees it, who doesn't"), access.el);
     item.emojiBox = h("div", {});
     item.drawEmoji = () => {
       const f = emojiField(item.emoji, emojis, () => { item.emoji = f.value(); });
@@ -6168,7 +6318,7 @@ function recipientEditor(p, onChange, inPanel = false) {
           onclick: () => removeLocal(items, i, draw, "Button removed (after Save).") }, icon("trash-2", 15))),
       h("div", { class: "row", style: "gap:6px;margin-bottom:8px;flex-wrap:wrap" }, r.emojiBox, r.color),
       h("div", { class: "field" }, h("label", {}, "Reviewers *"), r.roles.el, r.error),
-      r.more)));
+      r.who, r.more)));
     add.disabled = items.length >= 25;
     onPanel.el.style.display = items.length ? "" : "none";
     if (ready) onChange();
@@ -6178,7 +6328,7 @@ function recipientEditor(p, onChange, inPanel = false) {
   ready = true;
   return {
     el: h("div", { class: "field" },
-      fieldLabel("Sub-ticket buttons", "Empty — no choice, every ticket goes to the leadership. Reviewer changes apply to new tickets."),
+      fieldLabel("Sub-ticket buttons", "Empty — no choice, every ticket goes to the leadership. Reviewer changes apply to open tickets too."),
       h("div", { class: "small", style: "margin-bottom:10px" },
         "The applicant presses one of these buttons when opening a ticket. Only its reviewers are pinged, see the ticket and can Approve / Done. ",
         h("b", {}, "Leadership (Access tab) still sees every ticket"), " — people who should see only their own button's tickets must not be there."),
@@ -6201,7 +6351,7 @@ function recipientEditor(p, onChange, inPanel = false) {
       return first ? first.message : null;
     },
     value: () => items.map(r => ({ id: r.id, name: r.name.value.trim(), roleIds: r.roles.value(), userIds: r.users.value(), emoji: r.emoji,
-      color: r.color.value, text: r.text.value, ownForm: r.form.enabled(), questions: r.form.value() }))
+      color: r.color.value, text: r.text.value, ownForm: r.form.enabled(), questions: r.form.value(), access: r.access.value() }))
   };
 }
 
@@ -10570,12 +10720,15 @@ const HELP = {
       "A panel with **Create ticket**; the applicant picks a **project** (e.g. WWM, Aion 2).",
       "The bot creates a private **text + voice** channel visible to the applicant and the project's **leadership roles**.",
       "**Approve** (leadership) gives the project's roles, DMs the applicant and closes the ticket after 15 seconds.",
-      "**Close** (anyone in the ticket) deletes both channels. One open ticket per project per member.",
+      "**Close** deletes the channels. One open ticket per project (or sub-project) per member, whichever button was pressed.",
       "Per project: leadership roles, roles given on Approve, the category for channels and a custom text in the ticket message.",
       "**Buttons** (optional, any project): your own buttons inside a ticket type, each with its own reviewers, emoji, color, text and questions. Only that button's reviewers and the leadership see its tickets.",
       "**Application form** (per project, optional): up to 5 questions asked before the ticket opens; answers go into the ticket.",
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
-      "**Auto-close** inactive tickets after N days (warning 24 h before).",
+      "**Can see, no ping** and **Hidden from**: observers and exceptions, for the whole project or one button. Administrators always see every channel.",
+      "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
+      "**Channels**: a text channel, a voice channel or both.",
+      "**Auto-close** quiet tickets after N days (warning 24 h before).",
       "Members can also **apply from the site** (Member → Home → Apply)."
     ]]],
     discord: [

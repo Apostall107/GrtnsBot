@@ -42,6 +42,71 @@ public sealed class TicketProject
     public List<TicketRecipient> Recipients { get; set; } = [];
     /// <summary>true — на панели подпроектов сразу эти кнопки вместо одной кнопки проекта.</summary>
     public bool RecipientsOnPanel { get; set; }
+    /// <summary>Наблюдатели: видят все тикеты проекта, но не пингуются и не ведут их.</summary>
+    public List<ulong> ViewerRoleIds { get; set; } = [];
+    public List<ulong> ViewerUserIds { get; set; } = [];
+    /// <summary>Исключения: не видят тикеты проекта, даже если входят в списки доступа (см. TicketAccess).</summary>
+    public List<ulong> HiddenRoleIds { get; set; } = [];
+    public List<ulong> HiddenUserIds { get; set; } = [];
+    /// <summary>Какие каналы создавать. Хотя бы один включён; без текстового сообщение тикета — в чате голосового.</summary>
+    public bool TextChannel { get; set; } = true;
+    public bool VoiceChannel { get; set; } = true;
+    /// <summary>Настройки кнопок внутри тикета. Кнопки, которой нет в списке, — по умолчанию (<see cref="ButtonOf"/>).</summary>
+    public List<TicketButton> Buttons { get; set; } = [];
+    /// <summary>Через сколько дней удалять неактивный тикет (с момента, когда он стал неактивным). 0 — никогда.</summary>
+    public int InactiveDeleteDays { get; set; } = 30;
+
+    /// <summary>Категория неактивных тикетов. null — общая «Inactive tickets» (бот создаёт её сам).</summary>
+    public ulong? InactiveCategoryId { get; set; }
+
+    public TicketButton ButtonOf(string kind) =>
+        Buttons.Find(b => b.Kind == kind) ?? new TicketButton { Kind = kind, Enabled = TicketButton.Finishing.Contains(kind) };
+
+    /// <summary>
+    /// Кто нажимает кнопку. По умолчанию — ревьюверы; Close — любой, если у проекта нет ревьюверов (кнопок подтикетов), как было всегда;
+    /// позвать ревьюверов — любой. Выдачу ролей и отказ «любому» не доверить ни при каких настройках.
+    /// </summary>
+    public string PressedBy(string kind)
+    {
+        var who = ButtonOf(kind).Who ?? (kind == TicketButton.Ping || (kind == TicketButton.Close && Recipients.Count == 0) ? TicketButton.Anyone : TicketButton.Reviewers);
+        return who == TicketButton.Anyone && (kind == TicketButton.Deny || (kind == TicketButton.Approve && MemberRoleIds.Count > 0)) ? TicketButton.Reviewers : who;
+    }
+}
+
+/// <summary>Кнопка внутри тикета: показывать ли её, вид, кто нажимает и что потом с тикетом.</summary>
+public sealed class TicketButton
+{
+    /// <summary>Approve; у проекта без ролей — Done.</summary>
+    public const string Approve = "approve";
+    public const string Deny = "deny";
+    public const string Close = "close";
+    /// <summary>Взять в работу: в сообщении видно, кто разбирает тикет.</summary>
+    public const string Claim = "claim";
+    /// <summary>Позвать ревьюверов ещё раз.</summary>
+    public const string Ping = "ping";
+    /// <summary>Позвать заявителя.</summary>
+    public const string Call = "call";
+    /// <summary>Заканчивают тикет; включены по умолчанию.</summary>
+    public static readonly string[] Finishing = [Approve, Deny, Close];
+    public static readonly string[] Kinds = [Approve, Deny, Close, Claim, Ping, Call];
+
+    /// <summary>Ревьюверы кнопки подтикета; у проекта без таких кнопок — руководство.</summary>
+    public const string Reviewers = "reviewers";
+    /// <summary>Ревьюверы и руководство проекта.</summary>
+    public const string Staff = "staff";
+    public const string Anyone = "anyone";
+
+    public string Kind { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    /// <summary>Свой текст. null — общий (Bot texts).</summary>
+    public string? Label { get; set; }
+    public string? Emoji { get; set; }
+    /// <summary>Blurple / Grey / Green / Red. null — по умолчанию.</summary>
+    public string? Color { get; set; }
+    /// <summary>Кто может нажать: Reviewers / Staff / Anyone. null — по умолчанию (TicketProject.PressedBy).</summary>
+    public string? Who { get; set; }
+    /// <summary>true — тикет становится неактивным (скрыт, вернётся при новом открытии); false — каналы удаляются.</summary>
+    public bool ToInactive { get; set; }
 }
 
 /// <summary>Кнопка подтикета: своё название и вид, свои ревьюверы (роли и/или люди), по желанию свой текст и анкета.</summary>
@@ -55,6 +120,11 @@ public sealed class TicketRecipient
     public string Name { get; set; } = "";
     public List<ulong> RoleIds { get; set; } = [];
     public List<ulong> UserIds { get; set; } = [];
+    /// <summary>Наблюдатели и исключения этой кнопки — в дополнение к спискам проекта.</summary>
+    public List<ulong> ViewerRoleIds { get; set; } = [];
+    public List<ulong> ViewerUserIds { get; set; } = [];
+    public List<ulong> HiddenRoleIds { get; set; } = [];
+    public List<ulong> HiddenUserIds { get; set; } = [];
     /// <summary>Эмодзи на кнопке (юникод или &lt;:name:id&gt;). null — 🎫.</summary>
     public string? Emoji { get; set; }
     /// <summary>Цвет кнопки: Blurple (по умолчанию) / Grey / Green / Red.</summary>
@@ -96,7 +166,9 @@ public sealed class Ticket
     public ulong GuildId { get; set; }
     public string ProjectKey { get; set; } = "";
     public ulong UserId { get; set; }
+    /// <summary>Канал с сообщением тикета. У тикета без текстового канала — его голосовой (сообщение в чате голосового).</summary>
     public ulong TextChannelId { get; set; }
+    /// <summary>Голосовой канал; 0 — нет.</summary>
     public ulong VoiceChannelId { get; set; }
     /// <summary>Сообщение бота с кнопками Approve/Close. null — тикет создан до этого поля (ищется в канале).</summary>
     public ulong? MessageId { get; set; }
@@ -108,6 +180,16 @@ public sealed class Ticket
     public DateTimeOffset? WarnedAt { get; set; }
     /// <summary>Кому адресован тикет — копия на момент открытия (как и права каналов). null — всему руководству.</summary>
     public TicketRecipient? Recipient { get; set; }
+    /// <summary>Когда тикет стал неактивным: каналы скрыты, вернётся при повторном открытии. null — активный.</summary>
+    public DateTimeOffset? InactiveAt { get; set; }
+    /// <summary>Чем закончился последний разбор неактивного тикета (как TicketArchiveEntry.Outcome).</summary>
+    public string? Outcome { get; set; }
+    /// <summary>Сколько раз тикет возвращали из неактивных.</summary>
+    public int Reopened { get; set; }
+    /// <summary>Кто взял тикет в работу.</summary>
+    public ulong? ClaimedBy { get; set; }
+    /// <summary>Права, которые поставил бот: id роли или человека → видит ли. Права, добавленные вручную, бот не трогает.</summary>
+    public Dictionary<ulong, bool>? Access { get; set; }
 }
 
 /// <summary>Закрытый тикет в архиве (data/ticket-archive.json).</summary>

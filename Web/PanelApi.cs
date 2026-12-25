@@ -415,8 +415,105 @@ public static partial class PanelApi
     private static object RecipientDto(SocketGuild guild, TicketRecipient r) => new
     {
         id = r.Id, name = r.Name, roles = r.RoleIds.Select(id => Role(guild, id)), users = r.UserIds.Select(id => Member(guild, id)),
-        emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto)
+        emoji = r.Emoji, color = r.Color ?? "Blurple", text = r.Text, ownForm = r.OwnForm, questions = r.Questions.Select(QuestionDto),
+        access = AccessDto(guild, r.ViewerRoleIds, r.ViewerUserIds, r.HiddenRoleIds, r.HiddenUserIds)
     };
+
+    /// <summary>Наблюдатели и исключения проекта или кнопки.</summary>
+    private static object AccessDto(SocketGuild guild, List<ulong> viewerRoles, List<ulong> viewerUsers, List<ulong> hiddenRoles, List<ulong> hiddenUsers) => new
+    {
+        viewerRoles = viewerRoles.Select(id => Role(guild, id)), viewerUsers = viewerUsers.Select(id => Member(guild, id)),
+        hiddenRoles = hiddenRoles.Select(id => Role(guild, id)), hiddenUsers = hiddenUsers.Select(id => Member(guild, id))
+    };
+
+    private static (List<ulong> ViewerRoles, List<ulong> ViewerUsers, List<ulong> HiddenRoles, List<ulong> HiddenUsers) ParseAccess(SocketGuild guild, TicketAccessBody a)
+    {
+        List<ulong> Roles(List<string>? ids) => ParseIds(ids).Where(id => guild.GetRole(id) is not null && id != guild.EveryoneRole.Id).Take(10).ToList();
+        List<ulong> Users(List<string>? ids) => ParseIds(ids).Take(25).ToList();
+        return (Roles(a.ViewerRoleIds), Users(a.ViewerUserIds), Roles(a.HiddenRoleIds), Users(a.HiddenUserIds));
+    }
+
+    private static object ButtonDto(TicketProject p, string kind)
+    {
+        var b = p.ButtonOf(kind);
+        return new { kind, enabled = b.Enabled, label = b.Label, emoji = b.Emoji, color = b.Color, who = b.Who, toInactive = b.ToInactive };
+    }
+
+    private static (List<TicketButton>? Buttons, string? Error) ParseTicketButtons(List<TicketButtonBody> body)
+    {
+        var buttons = new List<TicketButton>();
+        foreach (var kind in TicketButton.Kinds)
+        {
+            if (body.Find(b => b.Kind == kind) is not { } b) continue;
+            var label = string.IsNullOrWhiteSpace(b.Label) ? null : b.Label.Trim();
+            if (label is { Length: > 80 }) return (null, "Button in the ticket: up to 80 characters.");
+            var emoji = string.IsNullOrWhiteSpace(b.Emoji) ? null : b.Emoji.Trim();
+            if (emoji is not null && !Emote.TryParse(emoji, out _) && !Emoji.TryParse(emoji, out _))
+                return (null, "Button in the ticket: use one emoji (😀) or a server emoji (<:name:id>).");
+            buttons.Add(new TicketButton
+            {
+                Kind = kind, Enabled = b.Enabled, Label = label, Emoji = emoji, ToInactive = b.ToInactive,
+                Who = b.Who is TicketButton.Reviewers or TicketButton.Staff or TicketButton.Anyone ? b.Who : null,
+                Color = b.Color is "Blurple" or "Grey" or "Green" or "Red" ? b.Color : null
+            });
+        }
+        return (buttons, null);
+    }
+
+    /// <summary>
+    /// Исключать можно только тех, кто иначе видел бы тикет, и не администраторов (от них Discord канал не скроет).
+    /// Проверяются только новые записи: старые могли устареть, когда у людей сменились роли.
+    /// </summary>
+    private static string? CheckHidden(SocketGuild guild, TicketProject before, TicketProject after)
+    {
+        bool Sees(TicketProject p, TicketRecipient? r, SocketGuildUser u) => TicketAccess.SeeingUsers(p, r).Contains(u.Id) ||
+            u.Roles.Any(x => p.StaffRoleIds.Contains(x.Id) || p.ViewerRoleIds.Contains(x.Id) || r?.RoleIds.Contains(x.Id) == true || r?.ViewerRoleIds.Contains(x.Id) == true);
+        string? Check(TicketRecipient? r, IEnumerable<ulong> roles, IEnumerable<ulong> users)
+        {
+            // Исключение проекта действует на все кнопки: достаточно, чтобы человек видел тикеты хотя бы одной
+            var scopes = r is null && after.Recipients.Count > 0 ? after.Recipients.Cast<TicketRecipient?>().ToList() : [r];
+            var at = r is null ? "" : $"Button \"{r.Name}\": ";
+            foreach (var id in roles)
+            {
+                if (guild.GetRole(id) is not { } role) continue;
+                if (role.Permissions.Administrator) return $"{at}@{role.Name} has the Administrator permission — Discord always shows it every channel.";
+                if (!scopes.Any(s => after.StaffRoleIds.Contains(id) || after.ViewerRoleIds.Contains(id) || s?.RoleIds.Contains(id) == true ||
+                        s?.ViewerRoleIds.Contains(id) == true || role.Members.Any(m => Sees(after, s, m))))
+                    return $"{at}nobody with @{role.Name} sees these tickets anyway — remove it from “Hidden from”.";
+            }
+            foreach (var id in users)
+            {
+                if (guild.GetUser(id) is not { } user) continue;
+                if (user.GuildPermissions.Administrator) return $"{at}{user.DisplayName} is an administrator — Discord always shows them every channel.";
+                if (!scopes.Any(s => Sees(after, s, user))) return $"{at}{user.DisplayName} doesn't see these tickets anyway — remove them from “Hidden from”.";
+            }
+            return null;
+        }
+        if (Check(null, after.HiddenRoleIds.Except(before.HiddenRoleIds), after.HiddenUserIds.Except(before.HiddenUserIds)) is { } error) return error;
+        foreach (var r in after.Recipients)
+        {
+            var old = before.Recipients.Find(x => x.Id == r.Id);
+            if (Check(r, r.HiddenRoleIds.Except(old?.HiddenRoleIds ?? []), r.HiddenUserIds.Except(old?.HiddenUserIds ?? [])) is { } e) return e;
+        }
+        return null;
+    }
+
+    /// <summary>Роли ревьюверов, которых Discord не уведомит: упоминать роль нельзя, а у бота нет Mention Everyone.</summary>
+    private static string? PingWarning(SocketGuild guild, TicketProject p)
+    {
+        if (guild.CurrentUser.GuildPermissions.MentionEveryone) return null;
+        var silent = (p.Recipients.Count > 0 ? p.Recipients.SelectMany(r => r.RoleIds) : p.StaffRoleIds).Distinct()
+            .Select(guild.GetRole).Where(r => r is { IsMentionable: false }).Select(r => "@" + r.Name).ToList();
+        return silent.Count == 0 ? null
+            : $"Saved, but {string.Join(", ", silent)} won't be notified about new tickets: allow everyone to mention the role, or give the bot “Mention @everyone, @here and All Roles”.";
+    }
+
+    /// <summary>Настройки, от которых зависят открытые тикеты: доступ и кнопки (изменились — обновить их).</summary>
+    private static string TicketLook(TicketProject p) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        p.StaffRoleIds, p.StaffUserIds, p.MemberRoleIds, p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds, p.Buttons,
+        Recipients = p.Recipients.Select(r => new { r.Id, r.RoleIds, r.UserIds, r.ViewerRoleIds, r.ViewerUserIds, r.HiddenRoleIds, r.HiddenUserIds })
+    });
 
     /// <summary>Что из тикет-проекта видно на опубликованных панелях (изменилось — панели перерисовать).</summary>
     private static string PanelLook(TicketProject p) => p.Name + (p.RecipientsOnPanel
@@ -483,6 +580,9 @@ public static partial class PanelApi
                 OwnForm = r.OwnForm,
                 Questions = questions
             };
+            if (r.Access is { } access) (item.ViewerRoleIds, item.ViewerUserIds, item.HiddenRoleIds, item.HiddenUserIds) = ParseAccess(guild, access);
+            else if (known is not null) (item.ViewerRoleIds, item.ViewerUserIds, item.HiddenRoleIds, item.HiddenUserIds) =
+                (known.ViewerRoleIds, known.ViewerUserIds, known.HiddenRoleIds, known.HiddenUserIds);
             if (item.RoleIds.Count + item.UserIds.Count == 0) return (null, $"Button \"{label}\": add at least one reviewer (a role or a person).");
             recipients.Add(item);
         }
@@ -521,6 +621,12 @@ public static partial class PanelApi
                 formEnabled = p.FormEnabled,
                 questions = p.Questions.Select(QuestionDto),
                 autoCloseDays = p.AutoCloseDays,
+                access = AccessDto(guild, p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds),
+                buttons = TicketButton.Kinds.Select(k => ButtonDto(p, k)),
+                textChannel = p.TextChannel,
+                voiceChannel = p.VoiceChannel,
+                inactiveDeleteDays = p.InactiveDeleteDays,
+                inactiveCategoryId = p.InactiveCategoryId?.ToString(),
                 open = open.Count(t => t.ProjectKey == p.Key)
             }));
         });
@@ -545,7 +651,7 @@ public static partial class PanelApi
         });
 
         g.MapPut("/projects/{key}", async (ulong guildId, string key, ProjectUpdateBody body, DiscordSocketClient client,
-            TicketStore tickets, TicketMessageService ticketMessages, [Microsoft.AspNetCore.Mvc.FromServices] TicketPanelService ticketPanels) =>
+            TicketStore tickets, TicketMessageService ticketMessages, TicketService service, [Microsoft.AspNetCore.Mvc.FromServices] TicketPanelService ticketPanels) =>
         {
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var existing = tickets.FindProject(guildId, key);
@@ -588,6 +694,24 @@ public static partial class PanelApi
             if (ticketPanels.CheckPanels(guildId, [new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }]) is { } tooMany)
                 return Error(tooMany);
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
+            if (!(body.TextChannel ?? existing.TextChannel) && !(body.VoiceChannel ?? existing.VoiceChannel))
+                return Error("Choose at least one channel for tickets: text or voice.");
+            if (body.InactiveDeleteDays is < 0 or > 3650) return Error("Delete inactive tickets: 1–3650 days (0 = never).");
+            List<TicketButton>? buttons = null;
+            if (body.Buttons is not null)
+            {
+                (buttons, var buttonsError) = ParseTicketButtons(body.Buttons);
+                if (buttonsError is not null) return Error(buttonsError);
+                var shown = new TicketProject { Buttons = buttons! };
+                if (!TicketButton.Finishing.Any(k => (k != TicketButton.Deny || members.Count > 0) && shown.ButtonOf(k).Enabled))
+                    return Error("Leave at least one button inside the ticket — otherwise nobody could finish it.");
+            }
+            var access = body.Access is null ? (existing.ViewerRoleIds, existing.ViewerUserIds, existing.HiddenRoleIds, existing.HiddenUserIds) : ParseAccess(guild, body.Access);
+            if (CheckHidden(guild, existing, new TicketProject
+                {
+                    StaffRoleIds = staff, StaffUserIds = staffUsers ?? existing.StaffUserIds, Recipients = recipients ?? existing.Recipients,
+                    ViewerRoleIds = access.Item1, ViewerUserIds = access.Item2, HiddenRoleIds = access.Item3, HiddenUserIds = access.Item4
+                }) is { } hiddenError) return Error(hiddenError);
             if (body.AutoCloseDays is < 2 or > 90) return Error("Auto-close: 2–90 days (empty = off).");
             var newName = string.IsNullOrWhiteSpace(body.Name) ? existing.Name : body.Name.Trim();
             if (newName.Length > MaxNameLength) return Error($"The name must be 1–{MaxNameLength} characters.");
@@ -598,6 +722,7 @@ public static partial class PanelApi
                 (recipients is not null && ButtonTextsChanged(existing, recipients));
             // existing меняется при сохранении — вид панелей запомнить до него
             var panelBefore = PanelLook(existing);
+            var lookBefore = TicketLook(existing);
             tickets.UpdateProject(guildId, key, p =>
             {
                 p.StaffRoleIds = staff;
@@ -615,18 +740,29 @@ public static partial class PanelApi
                 if (body.FormEnabled is { } fe) p.FormEnabled = fe;
                 if (questions is not null) p.Questions = questions;
                 p.AutoCloseDays = body.AutoCloseDays;
+                (p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds) = access;
+                if (buttons is not null) p.Buttons = buttons;
+                p.TextChannel = body.TextChannel ?? p.TextChannel;
+                p.VoiceChannel = body.VoiceChannel ?? p.VoiceChannel;
+                p.InactiveDeleteDays = body.InactiveDeleteDays ?? p.InactiveDeleteDays;
+                if (body.InactiveCategoryId is { } ic) p.InactiveCategoryId = ParseId(ic) is { } icId && guild.GetCategoryChannel(icId) is not null ? icId : null;
                 p.Name = newName;
             });
             if (panelBefore != PanelLook(tickets.FindProject(guildId, key)!)) await ticketPanels.RefreshAllAsync(guildId); // кнопки на панелях подпроектов
 
+            // Доступ или кнопки поменялись — обновить права и сообщения открытых тикетов в фоне
+            var saved = tickets.FindProject(guildId, key)!;
+            var lookChanged = lookBefore != TicketLook(saved);
+            if (lookChanged) service.ApplySettings(guild, key);
+
             // Свой текст поменялся — перерисовываем уже открытые тикеты проекта
-            var refreshed = textChanged && tickets.GetTickets(guildId).Any(t => t.ProjectKey == key)
+            var refreshed = textChanged && !lookChanged && tickets.GetTickets(guildId).Any(t => t.ProjectKey == key)
                 ? await ticketMessages.RefreshProjectAsync(guildId, key)
                 : (Updated: 0, Total: 0);
 
             return Results.Ok(new
             {
-                warning = (string?)null,
+                warning = PingWarning(guild, saved),
                 ticketsUpdated = refreshed.Updated,
                 ticketsTotal = refreshed.Total
             });
@@ -643,18 +779,29 @@ public static partial class PanelApi
         g.MapGet("/open", (ulong guildId, DiscordSocketClient client, TicketStore tickets) =>
         {
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
-            return Results.Ok(tickets.GetTickets(guildId).OrderBy(t => t.CreatedAt).Select(t => new
+            return Results.Ok(tickets.GetAllTickets(guildId).OrderBy(t => t.CreatedAt).Select(t =>
             {
-                id = t.Id,
-                project = tickets.FindProject(guildId, t.ProjectKey)?.Name ?? "Deleted project",
-                applicant = Member(guild, t.UserId),
-                recipient = t.Recipient?.Name,
-                textChannel = guild.GetTextChannel(t.TextChannelId)?.Name,
-                voiceChannel = guild.GetVoiceChannel(t.VoiceChannelId)?.Name,
-                jumpUrl = $"https://discord.com/channels/{guildId}/{t.TextChannelId}",
-                approvedBy = t.ApprovedBy is { } by ? Member(guild, by) : null,
-                createdAt = t.CreatedAt.ToUnixTimeMilliseconds(),
-                answers = t.Answers.Select(x => new { question = x.Question, answer = x.Answer })
+                var project = tickets.FindProject(guildId, t.ProjectKey);
+                return new
+                {
+                    id = t.Id,
+                    project = project?.Name ?? "Deleted project",
+                    applicant = Member(guild, t.UserId),
+                    recipient = t.Recipient?.Name,
+                    textChannel = guild.GetTextChannel(t.TextChannelId)?.Name,
+                    voiceChannel = guild.GetVoiceChannel(t.VoiceChannelId)?.Name,
+                    jumpUrl = $"https://discord.com/channels/{guildId}/{t.TextChannelId}",
+                    approvedBy = t.ApprovedBy is { } by ? Member(guild, by) : null,
+                    createdAt = t.CreatedAt.ToUnixTimeMilliseconds(),
+                    answers = t.Answers.Select(x => new { question = x.Question, answer = x.Answer }),
+                    // Без ролей на Approve — «Done», отказа нет; что станет с тикетом потом — по настройке кнопки
+                    hasRoles = project is null || project.MemberRoleIds.Count > 0,
+                    approveHides = project?.ButtonOf(TicketButton.Approve).ToInactive ?? false,
+                    denyHides = project?.ButtonOf(TicketButton.Deny).ToInactive ?? false,
+                    inactiveAt = t.InactiveAt?.ToUnixTimeMilliseconds(),
+                    outcome = t.Outcome,
+                    deletesAt = t.InactiveAt is { } since && project is { InactiveDeleteDays: > 0 and var days } ? since.AddDays(days).ToUnixTimeMilliseconds() : (long?)null
+                };
             }));
         });
 
@@ -704,6 +851,14 @@ public static partial class PanelApi
             return Results.Ok();
         });
 
+        // Вернуть неактивный тикет в работу: канал снова открыт, новое сообщение с пингом
+        g.MapPost("/open/{ticketId}/reopen", async (ulong guildId, string ticketId, DiscordSocketClient client, TicketStore tickets, TicketService service) =>
+        {
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
+            if (tickets.FindTicket(ticketId) is not { InactiveAt: not null } t || t.GuildId != guildId) return Error("This ticket is not inactive any more.");
+            return await service.ReopenAsync(guild, t) is { } error ? Error(StripMarkdown(error)) : Results.Ok();
+        });
+
         // Approve / Deny с сайта — как кнопки в тикете: роли или ЛС с причиной, сообщение в тикете, закрытие через 15 с
         g.MapPost("/open/{ticketId}/approve", async (ulong guildId, string ticketId, ClaimsPrincipal user, DiscordSocketClient client,
             TicketStore tickets, TicketService service, TicketMessageService messages) =>
@@ -711,6 +866,7 @@ public static partial class PanelApi
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var t = tickets.FindTicket(ticketId);
             if (t is null || t.GuildId != guildId) return Error("This ticket is already closed.");
+            if (t.InactiveAt is not null) return Error("This ticket is inactive — return it to work first.");
             if (t.ApprovedBy is not null) return Error("This application is already approved.");
             var project = tickets.FindProject(guildId, t.ProjectKey);
             if (project is null) return Error("This project was deleted.");
@@ -725,10 +881,10 @@ public static partial class PanelApi
                 try { await messages.RefreshAsync(done, project); } catch (Exception) { /* сообщение тикета могли удалить */ }
                 if (guild.GetTextChannel(t.TextChannelId) is { } ch0)
                     await ch0.SendMessageAsync(Tx.Get(guildId, "ticket.doneMsg", ("applicant", $"<@{t.UserId}>"), ("by", $"<@{me0}>" + Tx.Get(guildId, "ticket.viaWebsite"))) + "\n" +
-                        Tx.Get(guildId, "ticket.closingIn", ("seconds", (int)TicketService.CloseDelay.TotalSeconds)),
+                        TicketService.FinishText(guildId, project, TicketButton.Approve),
                         allowedMentions: new AllowedMentions { UserIds = [t.UserId] });
                 await service.NotifyApprovedAsync(done, project, []);
-                service.CloseLater(done, by0, "approved", null);
+                service.FinishLater(done, TicketButton.Approve, by0, "approved", null);
                 return Results.Ok(new { closed = true });
             }
 
@@ -765,11 +921,10 @@ public static partial class PanelApi
             }
 
             if (channel is not null)
-                await channel.SendMessageAsync(approvedText + "\n" +
-                    Tx.Get(guildId, "ticket.closingIn", ("seconds", (int)TicketService.CloseDelay.TotalSeconds)),
+                await channel.SendMessageAsync(approvedText + "\n" + TicketService.FinishText(guildId, project, TicketButton.Approve),
                     allowedMentions: new AllowedMentions { UserIds = [t.UserId] });
             await service.NotifyApprovedAsync(updated, project, granted);
-            service.CloseLater(updated, by, "approved", null);
+            service.FinishLater(updated, TicketButton.Approve, by, "approved", null);
             return Results.Ok(new { closed = true });
         });
 
@@ -779,6 +934,7 @@ public static partial class PanelApi
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var t = tickets.FindTicket(ticketId);
             if (t is null || t.GuildId != guildId) return Error("This ticket is already closed.");
+            if (t.InactiveAt is not null) return Error("This ticket is inactive — return it to work first.");
             if (t.ApprovedBy is not null) return Error("This application is already approved.");
             var project = tickets.FindProject(guildId, t.ProjectKey);
             var reason = string.IsNullOrWhiteSpace(body.Reason) ? null : body.Reason.Trim();
@@ -790,10 +946,10 @@ public static partial class PanelApi
                 await channel.SendMessageAsync(
                     Tx.Get(guildId, "ticket.deniedMsg", ("applicant", $"<@{t.UserId}>"), ("by", $"<@{me}>" + Tx.Get(guildId, "ticket.viaWebsite"))) +
                     (reason is null ? "" : "\n" + Tx.Get(guildId, "ticket.reason", ("reason", Format.Sanitize(reason)))) +
-                    "\n" + Tx.Get(guildId, "ticket.closingIn", ("seconds", (int)TicketService.CloseDelay.TotalSeconds)),
+                    "\n" + TicketService.FinishText(guildId, project ?? new TicketProject(), TicketButton.Deny),
                     allowedMentions: new AllowedMentions { UserIds = [t.UserId] });
             await service.NotifyDeniedAsync(t, project, reason);
-            service.CloseLater(t, by, "denied", reason);
+            service.FinishLater(t, TicketButton.Deny, by, "denied", reason);
             return Results.Ok();
         });
 
@@ -1286,7 +1442,7 @@ public static partial class PanelApi
                 return Error("I can't read the history of this channel.");
             }
 
-            var ticketChannels = tickets.GetTickets(guildId).Select(t => t.TextChannelId).ToHashSet();
+            var ticketChannels = tickets.GetAllTickets(guildId).Select(t => t.TextChannelId).ToHashSet();
             return Results.Ok(messages
                 .Where(m => m.Author.Id == client.CurrentUser.Id)
                 .OrderByDescending(m => m.Timestamp)
@@ -1605,9 +1761,14 @@ public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>?
     bool? FormEnabled = null, List<QuestionBody>? Questions = null, int? AutoCloseDays = null, string? Name = null,
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
     List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
-    List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null);
+    List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null, TicketAccessBody? Access = null, List<TicketButtonBody>? Buttons = null,
+    bool? TextChannel = null, bool? VoiceChannel = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
+/// <summary>Наблюдатели (видят без пинга) и исключения (не видят) проекта или кнопки.</summary>
+public sealed record TicketAccessBody(List<string>? ViewerRoleIds, List<string>? ViewerUserIds, List<string>? HiddenRoleIds, List<string>? HiddenUserIds);
+public sealed record TicketButtonBody(string? Kind, bool Enabled, string? Label, string? Emoji, string? Color, string? Who, bool ToInactive);
 public sealed record RecipientBody(string? Id, string? Name, List<string>? RoleIds, List<string>? UserIds,
-    string? Emoji = null, string? Color = null, string? Text = null, bool OwnForm = false, List<QuestionBody>? Questions = null);
+    string? Emoji = null, string? Color = null, string? Text = null, bool OwnForm = false, List<QuestionBody>? Questions = null,
+    TicketAccessBody? Access = null);
 public sealed record QuestionBody(string? Id, string? Label, string? Placeholder, bool Long, bool Required, int? MaxLength, bool Birthday = false);
 public sealed record ChannelBody(string? ChannelId);
 public sealed record UserBody(string? UserId);

@@ -181,6 +181,8 @@ public static partial class PanelApi
                         Text = string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim(), OwnForm = r.OwnForm,
                         Questions = (r.Questions ?? []).Where(q => !string.IsNullOrWhiteSpace(q.Label)).Select(q => new TicketQuestion { Label = q.Label!.Trim() }).ToList()
                     }).ToList(),
+                Buttons = body.Buttons is null ? project.Buttons : ParseTicketButtons(body.Buttons).Buttons ?? project.Buttons,
+                VoiceChannel = body.VoiceChannel ?? project.VoiceChannel,
                 CustomText = body.CustomText is null ? project.CustomText : body.CustomText,
                 FormEnabled = body.FormEnabled ?? project.FormEnabled,
                 Questions = body.Questions is null ? project.Questions
@@ -276,7 +278,7 @@ public static partial class PanelApi
             GuildId = guild.Id,
             ProjectKey = project.Key,
             UserId = user.UserId() ?? 0,
-            VoiceChannelId = guild.VoiceChannels.FirstOrDefault()?.Id ?? 0,
+            VoiceChannelId = project.VoiceChannel ? guild.VoiceChannels.FirstOrDefault()?.Id ?? 0 : 0,
             Answers = TicketService.QuestionsOf(project, project.Recipients.FirstOrDefault()?.Id)
                 .Select(q => new TicketAnswer { Question = q.Label, Answer = "Answer of the applicant…" }).ToList(),
             Recipient = project.Recipients.FirstOrDefault()
