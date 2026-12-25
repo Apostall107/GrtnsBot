@@ -19,6 +19,3 @@ appsettings.*.json
 
 # Windows shortcuts
 *.lnk
-
-# Ship build tools
-node_modules/
