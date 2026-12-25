@@ -18,11 +18,11 @@ public sealed class TicketStore
     {
         _path = config["Storage:TicketsPath"] ?? "data/tickets.json";
         _data = DataFiles.Load<TicketData>(_path) ?? new();
-        // Имя основного проекта для подпроектов — в названиях каналов и сообщении тикета («Where Winds Meet · PoV»)
-        TicketRenderer.ParentName = key =>
+        // Основной проект для подпроектов — в названиях каналов и сообщении тикета («Where Winds Meet · PoV»)
+        TicketRenderer.Parent = key =>
         {
             lock (_lock)
-                return _data.Projects.Values.SelectMany(l => l).FirstOrDefault(p => p.Key == key)?.Name;
+                return _data.Projects.Values.SelectMany(l => l).FirstOrDefault(p => p.Key == key) is { } p ? (p.Name, p.Abbreviation) : null;
         };
     }
 

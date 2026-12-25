@@ -194,35 +194,56 @@ public static class TicketRenderer
 
     // ---------- Имена каналов ----------
     /// <summary>Имя основного проекта по ключу (задаёт TicketStore).</summary>
-    public static Func<string, string?> ParentName { get; set; } = _ => null;
+    public static Func<string, (string Name, string? Abbreviation)?> Parent { get; set; } = _ => null;
 
     /// <summary>Имя для людей: у подпроекта — «Основной · Подпроект».</summary>
     public static string DisplayName(TicketProject? p) =>
-        p is null ? "Project" : p.ParentKey is { } k && ParentName(k) is { } parent ? $"{parent} · {p.Name}" : p.Name;
+        p is null ? "Project" : p.ParentKey is { } k && Parent(k) is { } parent ? $"{parent.Name} · {p.Name}" : p.Name;
 
     /// <summary>Имя тикета в ответах бота: «PoV · Nameless» (с кнопкой подтикета) или просто проект.</summary>
     public static string TicketName(TicketProject p, TicketRecipient? r) => r is null ? p.Name : $"{p.Name} · {r.Name}";
 
-    /// <summary>Канал тикета: у подпроекта впереди основной проект — «where-winds-meet-pov-ник».</summary>
-    public static string TextChannelName(TicketProject p, IUser user, TicketRecipient? to = null) =>
-        Slug(p.ParentKey is { } k && ParentName(k) is { } parent ? $"{parent}-{p.Name}-{to?.Name}-{user.Username}" : $"{p.Name}-{to?.Name}-{user.Username}");
+    /// <summary>
+    /// Начало названий каналов: основной проект, подпроект и кнопка — «wwm-pov-nc». Слова, которые уже были, пропускаются;
+    /// из нескольких оставшихся берутся первые буквы (числа целиком), одно остаётся как есть. Своя аббревиатура — без сокращения.
+    /// </summary>
+    public static string ChannelPrefix(TicketProject p, TicketRecipient? to = null)
+    {
+        var used = new HashSet<string>();
+        var parts = new List<string>();
+        void Add(string name, string? custom)
+        {
+            var words = Words(string.IsNullOrWhiteSpace(custom) ? name : custom).Where(w => !used.Contains(w)).Distinct().ToList();
+            if (string.IsNullOrWhiteSpace(custom) && words.Count > 1)
+                words = [string.Concat(words.Select(w => char.IsDigit(w[0]) ? w : w[..1]))];
+            parts.AddRange(words.Where(used.Add));
+            used.UnionWith(Words(name));
+        }
+
+        if (p.ParentKey is { } k && Parent(k) is { } parent) Add(parent.Name, parent.Abbreviation);
+        Add(p.Name, p.Abbreviation);
+        if (to is not null) Add(to.Name, to.Abbreviation);
+        return parts.Count == 0 ? "ticket" : string.Join('-', parts);
+    }
+
+    /// <summary>Канал тикета: «wwm-pov-nc-ник». Ник всегда полный.</summary>
+    public static string TextChannelName(TicketProject p, string username, TicketRecipient? to = null)
+    {
+        var nick = string.Join('-', Words(username));
+        var prefix = ChannelPrefix(p, to);
+        var max = 100 - nick.Length - 1;
+        if (prefix.Length > max) prefix = prefix[..max].TrimEnd('-');
+        return nick.Length == 0 ? prefix : $"{prefix}-{nick}";
+    }
 
     public static string VoiceChannelName(TicketProject p, IGuildUser user, TicketRecipient? to = null)
     {
-        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", to is null ? DisplayName(p) : $"{DisplayName(p)} · {to.Name}"), ("user", user.DisplayName));
+        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", ChannelPrefix(p, to)), ("user", user.DisplayName));
         return name.Length <= 100 ? name : name[..100];
     }
 
-    private static string Slug(string value)
-    {
-        var sb = new StringBuilder();
-        foreach (var c in value.ToLowerInvariant())
-        {
-            if (char.IsLetterOrDigit(c)) sb.Append(c);
-            else if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
-        }
-        var slug = sb.ToString().Trim('-');
-        if (slug.Length == 0) slug = "ticket";
-        return slug.Length <= 100 ? slug : slug[..100];
-    }
+    /// <summary>Слова в нижнем регистре: только буквы и цифры, апостроф слово не делит.</summary>
+    private static string[] Words(string value) =>
+        new string(value.ToLowerInvariant().Where(c => c is not ('\'' or '’')).Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 }

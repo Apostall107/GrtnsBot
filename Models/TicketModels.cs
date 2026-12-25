@@ -50,6 +50,8 @@ public sealed class TicketProject
     public List<ulong> HiddenUserIds { get; set; } = [];
     /// <summary>Создавать голосовой канал. Текстовый создаётся всегда: в нём сообщение тикета с кнопками.</summary>
     public bool VoiceChannel { get; set; } = true;
+    /// <summary>Аббревиатура проекта в названиях каналов тикетов. null — сокращается сама (см. TicketRenderer.ChannelPrefix).</summary>
+    public string? Abbreviation { get; set; }
     /// <summary>Настройки кнопок внутри тикета. Кнопки, которой нет в списке, — по умолчанию (<see cref="ButtonOf"/>).</summary>
     public List<TicketButton> Buttons { get; set; } = [];
     /// <summary>Через сколько дней удалять неактивный тикет (с момента, когда он стал неактивным). 0 — никогда.</summary>
@@ -114,9 +116,12 @@ public sealed class TicketRecipient
     /// <summary>Discord: до 25 кнопок в сообщении (5 рядов по 5).</summary>
     public const int MaxRecipients = 25;
     public const int MaxName = 80;
+    public const int MaxAbbreviation = 20;
 
     public string Id { get; set; } = IdGen.New();
     public string Name { get; set; } = "";
+    /// <summary>Аббревиатура кнопки в названиях каналов. null — сокращается сама.</summary>
+    public string? Abbreviation { get; set; }
     public List<ulong> RoleIds { get; set; } = [];
     public List<ulong> UserIds { get; set; } = [];
     /// <summary>Наблюдатели и исключения этой кнопки — в дополнение к спискам проекта.</summary>

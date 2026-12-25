@@ -171,13 +171,15 @@ public static partial class PanelApi
             {
                 Key = project.Key,
                 Name = string.IsNullOrWhiteSpace(body.Name) ? project.Name : body.Name.Trim(),
+                ParentKey = body.ParentKey is null ? project.ParentKey : body.ParentKey.Length == 0 ? null : body.ParentKey,
+                Abbreviation = body.Abbreviation ?? project.Abbreviation,
                 StaffRoleIds = body.StaffRoleIds is null ? project.StaffRoleIds : ParseIds(body.StaffRoleIds),
                 MemberRoleIds = body.MemberRoleIds is null ? project.MemberRoleIds : ParseIds(body.MemberRoleIds),
                 StaffUserIds = body.StaffUserIds is null ? project.StaffUserIds : ParseIds(body.StaffUserIds).ToList(),
                 Recipients = body.Recipients is null ? project.Recipients
                     : body.Recipients.Where(r => !string.IsNullOrWhiteSpace(r.Name)).Select(r => new TicketRecipient
                     {
-                        Name = r.Name!.Trim(), RoleIds = ParseIds(r.RoleIds).ToList(), UserIds = ParseIds(r.UserIds).ToList(),
+                        Name = r.Name!.Trim(), Abbreviation = r.Abbreviation, RoleIds = ParseIds(r.RoleIds).ToList(), UserIds = ParseIds(r.UserIds).ToList(),
                         Text = string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim(), OwnForm = r.OwnForm,
                         Questions = (r.Questions ?? []).Where(q => !string.IsNullOrWhiteSpace(q.Label)).Select(q => new TicketQuestion { Label = q.Label!.Trim() }).ToList()
                     }).ToList(),
@@ -188,7 +190,10 @@ public static partial class PanelApi
                 Questions = body.Questions is null ? project.Questions
                     : body.Questions.Where(q => !string.IsNullOrWhiteSpace(q.Label)).Select(q => new TicketQuestion { Label = q.Label!.Trim() }).ToList()
             };
-            return Results.Ok(SampleTicketPreview(guild, user, ticketStore, draft));
+            // Какими будут названия каналов: по одному на кнопку подтикета
+            var channels = draft.Recipients.Cast<TicketRecipient?>().DefaultIfEmpty(null)
+                .Select(r => new { button = r?.Name, name = TicketRenderer.TextChannelName(draft, "nickname", r) }).ToList();
+            return Results.Ok(new { message = SampleTicketPreview(guild, user, ticketStore, draft), channels });
         });
     }
 
