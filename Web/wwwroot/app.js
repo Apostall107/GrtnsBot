@@ -258,12 +258,17 @@ document.addEventListener("click", () => setTimeout(schedulePendingCheck, 30), t
 document.addEventListener("close", schedulePendingCheck, true); // dialogs (e.g. "Remove this question?")
 setInterval(() => { if (pending.items.length) pendingCheck(); }, 1500);
 window.addEventListener("beforeunload", e => {
-  if (pendingCheck().length) { e.preventDefault(); e.returnValue = ""; }
+  if (!window.leaving && pendingCheck().length) { e.preventDefault(); e.returnValue = ""; }
 });
 
+// A screen of the ship (/ship/page) shows one section without the header and the menu. Which section it is and the resting robot
+// belong to that screen only: the site itself keeps its own.
+const shipPage = location.pathname === "/ship/page" ? { "gb.tab": "home", "gb.mascotOff": "1" } : null;
+if (shipPage) document.documentElement.classList.add("ship-page");
+
 const store = {
-  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
+  get(k) { if (shipPage && k in shipPage) return shipPage[k]; try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { if (shipPage && k in shipPage) { shipPage[k] = v; return; } try { localStorage.setItem(k, v); } catch { /* private mode */ } }
 };
 
 // Links from Discord (title of a group post): ?tab=play&guild=…&group=… → open Groups on that server with the group in focus.
@@ -274,7 +279,7 @@ const store = {
   if (/^\d+$/.test(q.get("guild") || "")) store.set("gb.guild", q.get("guild"));
   if (/^[a-z]+$/.test(q.get("tab") || "")) store.set("gb.tab", q.get("tab"));
   if (/^[a-z0-9]+$/i.test(q.get("group") || "")) { store.set("gb.focusGroup", q.get("group")); store.set("gb.playProject", "all"); }
-  history.replaceState(null, "", location.pathname);
+  if (!shipPage) history.replaceState(null, "", location.pathname);   // a screen of the ship keeps its section after a reload
 })();
 
 function fmtDate(ms) {
@@ -1582,6 +1587,7 @@ const PERM_LABELS = { lfg: "LFG", guild: "Guild", tickets: "Tickets", voice: "Te
 const PERM_ICONS = { lfg: "swords", guild: "calendar", tickets: "ticket", voice: "headphones", welcome: "door-open", roles: "user-plus", texts: "file-pen-line", posts: "pin", announce: "megaphone", pages: "layers", birthdays: "cake", log: "scroll-text", settings: "settings" };
 
 function renderLogin(message) {
+  if (shipPage) return window.top.location.replace("/");   // Discord's login does not open inside the ship
   const params = new URLSearchParams(location.search);
   const failed = params.get("login") === "failed";
   if (failed) history.replaceState(null, "", "/");
@@ -1599,6 +1605,7 @@ function renderLogin(message) {
 const JOIN_URL = "https://discord.com/channels/1246495628134187059/1542097097648508948";
 
 function renderDenied(me, preview = false) {
+  if (shipPage) return window.top.location.replace("/");
   document.getElementById("app").replaceChildren(...[
     preview ? h("div", { class: "guest-preview-bar" }, icon("eye-off", 15), "Preview: this is what someone without the member role sees",
       h("button", { class: "btn sm", onclick: () => { store.set("gb.viewAs", ""); boot(); } }, icon("x", 13), "Back to my view")) : null,
@@ -3328,6 +3335,7 @@ function renderShell() {
       g0 && !serverPick ? h("span", { class: "muted small who-server" }, icon("server", 12), g0.name) : null),
     serverPick,
     viewAs,
+    h("a", { class: "menu-item board-ship", href: "/ship" }, icon("rocket", 16), "Board the ship"),
     h("button", { class: "menu-item danger", onclick: logout }, icon("log-out", 16), "Log out"));
   const userBtn = h("button", { class: "user-button", "aria-haspopup": "menu", "aria-expanded": "false" },
     state.me.avatarUrl ? h("img", { class: "avatar", src: state.me.avatarUrl, alt: "" }) : h("span", { class: "avatar" }),

@@ -3278,3 +3278,12 @@ dialog.hist-dialog:not([open]) { display: none; }
 /* Sub-project panel editor: long (buttons with reviewers), so the whole window scrolls, not only its list */
 dialog[open].panel-editor:has(.check-list) { display: block; overflow-y: auto; }
 dialog.panel-editor .check-list { max-height: none; overflow: visible; }
+
+/* ---------- The ship ---------- */
+/* "Board the ship" in the account menu: the ship is played with a mouse on a computer screen */
+a.menu-item.board-ship { text-decoration: none; color: inherit; }
+@media (max-width: 1000px), (pointer: coarse) { a.menu-item.board-ship { display: none; } }
+/* /ship/page: the section alone, shown on a screen inside the ship */
+.ship-page { --header-h: 0px !important; }
+.ship-page :is(.topbar, .layout > .nav, .nav-backdrop, .menu-toggle) { display: none !important; }
+.ship-page :is(.layout, .layout.collapsed) { grid-template-columns: minmax(0, 1fr) !important; min-height: 100vh; }

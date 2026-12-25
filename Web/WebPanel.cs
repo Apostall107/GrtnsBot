@@ -174,6 +174,18 @@ public static class WebPanel
                      "inter-cyrillic-wght-normal.woff2", "inter-cyrillic-ext-wght-normal.woff2" })
             MapStatic(app, $"/fonts/{font}", $"fonts/{font}", "font/woff2", "public, max-age=31536000, immutable");
 
+        // Корабль: тот же сайт как point-and-click игра (исходники — папка ship). На его экранах открывается /ship/page —
+        // обычная страница сайта без шапки и меню; только её можно показывать внутри страницы, и только с того же адреса.
+        MapStatic(app, "/ship", "ship/index.html", "text/html; charset=utf-8");
+        MapStatic(app, "/ship/ship.css", "ship/ship.css", "text/css; charset=utf-8");
+        MapStatic(app, "/ship/ship.js", "ship/ship.js", "text/javascript; charset=utf-8", level: System.IO.Compression.CompressionLevel.Optimal);
+        MapStatic(app, "/ship/page", "index.html", "text/html; charset=utf-8", framed: true);
+        // Звуки и текстуры: в имени файла его хеш → кэш на год
+        foreach (var asset in Assembly.GetExecutingAssembly().GetManifestResourceNames()
+                     .Select(n => n.Replace('\\', '/')).Where(n => n.StartsWith("wwwroot/ship/assets/", StringComparison.Ordinal)))
+            MapStatic(app, asset["wwwroot".Length..], asset["wwwroot/".Length..],
+                asset.EndsWith(".ogg", StringComparison.Ordinal) ? "audio/ogg" : "image/jpeg", "public, max-age=31536000, immutable");
+
         // Иконка сайта = аватар бота (берётся из Discord, кэшируется на час). Пока бот не подключился (сразу после
         // перезапуска) или Discord не ответил — встроенная копия иконки, а не 404: иначе браузер запоминает «нет иконки».
         var defaultIcon = ReadResource("favicon-default.png");
@@ -193,22 +205,23 @@ public static class WebPanel
     /// Файл сайта: сжатые версии (brotli, gzip) готовятся один раз при старте; ETag — браузер получает 304,
     /// если файл не менялся (после обновления бота хеш другой — скачает новый).
     /// </summary>
-    private static void MapStatic(WebApplication app, string route, string file, string contentType, string cache = "no-cache")
+    private static void MapStatic(WebApplication app, string route, string file, string contentType, string cache = "no-cache",
+        System.IO.Compression.CompressionLevel level = System.IO.Compression.CompressionLevel.SmallestSize, bool framed = false)
     {
         var bytes = ReadResource(file);
         var etag = "\"" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16] + "\"";
-        var compressible = !contentType.StartsWith("font/", StringComparison.Ordinal);
-        var br = compressible ? Compress(bytes, s => new System.IO.Compression.BrotliStream(s, System.IO.Compression.CompressionLevel.SmallestSize)) : null;
-        var gz = compressible ? Compress(bytes, s => new System.IO.Compression.GZipStream(s, System.IO.Compression.CompressionLevel.SmallestSize)) : null;
+        var compressible = contentType.StartsWith("text/", StringComparison.Ordinal);
+        var br = compressible ? Compress(bytes, s => new System.IO.Compression.BrotliStream(s, level)) : null;
+        var gz = compressible ? Compress(bytes, s => new System.IO.Compression.GZipStream(s, level)) : null;
         app.MapGet(route, (HttpContext ctx) =>
         {
             var headers = ctx.Response.Headers;
             headers.CacheControl = cache;
             headers["X-Content-Type-Options"] = "nosniff";
-            headers["X-Frame-Options"] = "DENY";
+            headers["X-Frame-Options"] = framed ? "SAMEORIGIN" : "DENY";
             headers["Referrer-Policy"] = "same-origin";
             headers.ContentSecurityPolicy =
-                "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'";
+                "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self'; script-src 'self'; frame-ancestors " + (framed ? "'self'" : "'none'");
             headers.ETag = etag;
             if (compressible) headers.Vary = "Accept-Encoding";
             if (ctx.Request.Headers.IfNoneMatch.ToString().Contains(etag, StringComparison.Ordinal))

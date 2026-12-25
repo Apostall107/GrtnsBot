@@ -1,0 +1,45 @@
+@font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("/fonts/inter-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("/fonts/inter-cyrillic-wght-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: Inter; font-weight: 100 900; font-display: block; src: url("/fonts/inter-cyrillic-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #05050c; color: #f1f3f8; font: 15px/1.4 Inter, "Segoe UI", sans-serif; }
+canvas { display: block; position: fixed; inset: 0; }
+.chip, button { background: rgba(14, 11, 32, .88); color: #f1f3f8; border: 1px solid #7b4dff; border-radius: 8px; padding: 9px 14px; font: inherit; }
+button { cursor: pointer; }
+button:hover { background: #2a1f5c; }
+button:focus-visible { outline: 3px solid #33d0ff; outline-offset: 2px; }
+#hud { opacity: .55; transition: opacity .2s; }
+#hud:hover, #hud:focus-within { opacity: 1; }
+#hud.away { opacity: 0; pointer-events: none; }
+#hud.away button { visibility: hidden; }
+#place { position: fixed; left: 20px; top: 20px; font-weight: 700; font-size: 16px; pointer-events: none; }
+#page { position: fixed; border: 0; background: #0b0a18; transform-origin: 0 0; opacity: 0; transition: opacity .22s; pointer-events: none; }
+#page.on { opacity: 1; pointer-events: auto; }
+#opts { position: fixed; right: 20px; top: 20px; display: flex; gap: 10px; }
+#tip { position: fixed; left: 0; top: 0; pointer-events: none; max-width: 300px; }
+#msg { position: fixed; width: max-content; left: 50%; bottom: 12px; transform: translateX(-50%); text-align: center; font-size: 17px; max-width: min(820px, 94vw); }
+#msg.bad { border-color: #ff5468; }
+#load { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: #05050c; transition: opacity .6s; font-size: 17px; justify-items: center; gap: 18px; }
+#load h1 { margin: 0; font-size: 44px; font-weight: 800; }
+#load p { margin: 0; max-width: 560px; color: #c3bfe0; }
+#start { font-size: 18px; font-weight: 700; padding: 13px 28px; background: #5b32d6; }
+#start:hover { background: #7b4dff; }
+#start:disabled { background: none; border-color: transparent; color: #a79fd0; cursor: progress; }
+#load.off { opacity: 0; pointer-events: none; }
+[hidden] { display: none !important; }
+#profile { position: relative; }
+#user { display: flex; align-items: center; gap: 8px; max-width: 240px; }
+#user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#avatar { width: 22px; height: 22px; border-radius: 50%; }
+#menu { position: absolute; right: 0; top: calc(100% + 8px); min-width: 270px; padding: 8px; background: #17122b; border: 1px solid #7b4dff; border-radius: 12px; }
+#menu .who { padding: 6px 10px 10px; margin-bottom: 6px; border-bottom: 1px solid #3b2f6b; }
+#menu .who b { display: block; overflow-wrap: anywhere; }
+#menu .who span { color: #c3bfe0; font-size: 14px; }
+#view, #exit { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+#view:hover, #exit:hover { background: #2a1f5c; }
+#member { appearance: none; flex: none; width: 40px; height: 22px; margin: 0; border-radius: 11px; background: #4a4272; cursor: pointer; transition: background .15s; }
+#member::before { content: ""; display: block; width: 16px; height: 16px; margin: 3px; border-radius: 50%; background: #fff; transition: transform .15s; }
+#member:checked { background: #7b4dff; }
+#member:checked::before { transform: translateX(18px); }
+#member:focus-visible { outline: 3px solid #33d0ff; outline-offset: 2px; }
