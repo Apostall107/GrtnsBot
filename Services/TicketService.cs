@@ -661,6 +661,8 @@ public sealed class TicketService(
     {
         TicketButton.Anyone => true,
         TicketButton.Staff => IsStaff(project, ticket, user),
+        TicketButton.Applicant => user.Id == ticket.UserId,
+        TicketButton.ApplicantStaff => user.Id == ticket.UserId || IsStaff(project, ticket, user),
         _ => IsReviewer(project, ticket, user)
     };
 

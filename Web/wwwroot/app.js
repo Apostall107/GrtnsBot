@@ -6215,7 +6215,8 @@ function ticketButtonsEditor(p, hasRoles, hasReviewers) {
     color.value = b.color || "";
     const then = h("select", { "aria-label": "What happens to the ticket" }, h("option", { value: "" }, "Close and delete the channels"), h("option", { value: "1" }, "Make inactive (hide, keep the channel)"));
     then.value = b.toInactive ? "1" : "";
-    const press = h("select", { "aria-label": "Who can press it" }, h("option", { value: "reviewers" }), h("option", { value: "staff" }, "Reviewers and leadership"), h("option", { value: "anyone" }, "Anyone who sees the ticket"));
+    const press = h("select", { "aria-label": "Who can press it" }, h("option", { value: "reviewers" }), h("option", { value: "staff" }, "Reviewers and leadership"), h("option", { value: "anyone" }, "Anyone who sees the ticket"),
+      ["close", "ping"].includes(kind) ? [h("option", { value: "applicant" }, "Applicant only"), h("option", { value: "applicant-staff" })] : null); // остальное заявителю не доверить: одобрит сам себя
     // Не выбрано — по умолчанию: ревьюверы; Close без ревьюверов и «позвать ревьюверов» — любой (как TicketProject.PressedBy)
     const usual = () => kind === "ping" || (kind === "close" && !hasReviewers()) ? "anyone" : "reviewers";
     let who = b.who || null;
@@ -6237,6 +6238,7 @@ function ticketButtonsEditor(p, hasRoles, hasReviewers) {
       press.options[1].hidden = press.options[1].disabled = !hasReviewers(); // без ревьюверов это то же руководство
       // Выдачу ролей и отказ «любому» не доверить
       press.options[2].hidden = press.options[2].disabled = kind === "deny" || (kind === "approve" && roles);
+      if (press.options[4]) press.options[4].textContent = hasReviewers() ? "Applicant, reviewers and leadership" : "Applicant and leadership";
       press.value = who || usual();
       if (press.selectedOptions[0]?.disabled) press.value = "reviewers";
     };
@@ -10311,7 +10313,7 @@ const HELP = {
       "**Application form** (per project, optional): up to 5 questions asked before the ticket opens; answers go into the ticket.",
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
       "**Can see, no ping** and **Hidden from**: observers and exceptions, for the whole project or one button. Administrators always see every channel.",
-      "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
+      "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers; **Close** and **Ping reviewers** can be given to the applicant), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
       "**Channels**: the text channel is always created, the voice channel can be switched off. Names are abbreviated (`wwm-pov-nc-nickname`); set your own abbreviation there or on the **Buttons** tab, and choose whose nickname to use: profile or server name.",
       "**Auto-close** quiet tickets after N days (warning 24 h before).",
       "Members can also **apply from the site** (Member → Home → Apply)."

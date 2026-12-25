@@ -360,6 +360,8 @@ public static class BotTextCatalog
         T("ticket.noReviewers", "Nobody to ping", "This ticket has no reviewers to ping.", null, 500);
         T("ticket.otherOpen", "Return: the applicant has another open ticket", "The applicant already has another open {project} ticket — finish it first.", "{project}", 500);
         T("ticket.onlyStaffPress", "Button only for reviewers", "Only the reviewers of this {project} ticket can use this button.", "{project}", 500);
+        T("ticket.onlyApplicantPress", "Button only for the applicant", "Only the applicant who opened this ticket can use this button.", null, 500);
+        T("ticket.onlyApplicantStaffPress", "Button for the applicant, reviewers and leadership", "Only the applicant, the reviewers and the leadership of this {project} ticket can use this button.", "{project}", 500);
         T("ticket.close.confirm", "Close: confirm button", "Close ticket", null, Button);
         T("ticket.close.already", "Already closed", "This ticket is already closed.", null, 500);
         T("ticket.close.closing", "Closing…", "Closing…", null, 200);
