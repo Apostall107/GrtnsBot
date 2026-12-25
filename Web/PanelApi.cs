@@ -627,6 +627,7 @@ public static partial class PanelApi
                 buttons = TicketButton.Kinds.Select(k => ButtonDto(p, k)),
                 voiceChannel = p.VoiceChannel,
                 abbreviation = p.Abbreviation,
+                serverNick = p.UsesServerNick(),
                 inactiveDeleteDays = p.InactiveDeleteDays,
                 inactiveCategoryId = p.InactiveCategoryId?.ToString(),
                 open = open.Count(t => t.ProjectKey == p.Key)
@@ -745,6 +746,8 @@ public static partial class PanelApi
                 if (buttons is not null) p.Buttons = buttons;
                 p.VoiceChannel = body.VoiceChannel ?? p.VoiceChannel;
                 if (body.Abbreviation is { } abbreviation) p.Abbreviation = CleanAbbreviation(abbreviation);
+                // Выбор по умолчанию не запоминаем: он меняется, если проект станет подпроектом или наоборот
+                if (body.ServerNick is { } serverNick) p.ServerNick = serverNick == p.ParentKey is not null ? null : serverNick;
                 p.InactiveDeleteDays = body.InactiveDeleteDays ?? p.InactiveDeleteDays;
                 if (body.InactiveCategoryId is { } ic) p.InactiveCategoryId = ParseId(ic) is { } icId && guild.GetCategoryChannel(icId) is not null ? icId : null;
                 p.Name = newName;
@@ -1761,7 +1764,7 @@ public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>?
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
     List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
     List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null, TicketAccessBody? Access = null, List<TicketButtonBody>? Buttons = null,
-    bool? VoiceChannel = null, string? Abbreviation = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
+    bool? VoiceChannel = null, string? Abbreviation = null, bool? ServerNick = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
 /// <summary>Наблюдатели (видят без пинга) и исключения (не видят) проекта или кнопки.</summary>
 public sealed record TicketAccessBody(List<string>? ViewerRoleIds, List<string>? ViewerUserIds, List<string>? HiddenRoleIds, List<string>? HiddenUserIds);
 public sealed record TicketButtonBody(string? Kind, bool Enabled, string? Label, string? Emoji, string? Color, string? Who, bool ToInactive);
