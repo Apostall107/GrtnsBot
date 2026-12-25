@@ -77,7 +77,7 @@ public static class TicketRenderer
         var gid = t.GuildId;
         var sb = new StringBuilder();
         sb.AppendText(Tx.Get(gid, "ticket.msg.applicant", ("user", $"<@{t.UserId}>")));
-        if (t.VoiceChannelId != 0 && t.VoiceChannelId != t.TextChannelId) sb.AppendText(Tx.Get(gid, "ticket.msg.voice", ("channel", $"<#{t.VoiceChannelId}>")));
+        if (t.VoiceChannelId != 0) sb.AppendText(Tx.Get(gid, "ticket.msg.voice", ("channel", $"<#{t.VoiceChannelId}>")));
         if (t.Recipient is { } to)
             sb.AppendText(Tx.Get(gid, "ticket.msg.recipient", ("recipient", Format.Sanitize(to.Name)),
                 ("mentions", string.Join(", ", to.RoleIds.Select(r => $"<@&{r}>").Concat(to.UserIds.Select(u => $"<@{u}>"))))));

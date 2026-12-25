@@ -623,7 +623,6 @@ public static partial class PanelApi
                 autoCloseDays = p.AutoCloseDays,
                 access = AccessDto(guild, p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds),
                 buttons = TicketButton.Kinds.Select(k => ButtonDto(p, k)),
-                textChannel = p.TextChannel,
                 voiceChannel = p.VoiceChannel,
                 inactiveDeleteDays = p.InactiveDeleteDays,
                 inactiveCategoryId = p.InactiveCategoryId?.ToString(),
@@ -694,8 +693,6 @@ public static partial class PanelApi
             if (ticketPanels.CheckPanels(guildId, [new TicketProject { Key = key, Recipients = recipients ?? existing.Recipients, RecipientsOnPanel = onPanel }]) is { } tooMany)
                 return Error(tooMany);
             if (body.FormEnabled == true && (questions ?? existing.Questions).Count == 0) return Error("Add at least one question to enable the form.");
-            if (!(body.TextChannel ?? existing.TextChannel) && !(body.VoiceChannel ?? existing.VoiceChannel))
-                return Error("Choose at least one channel for tickets: text or voice.");
             if (body.InactiveDeleteDays is < 0 or > 3650) return Error("Delete inactive tickets: 1–3650 days (0 = never).");
             List<TicketButton>? buttons = null;
             if (body.Buttons is not null)
@@ -742,7 +739,6 @@ public static partial class PanelApi
                 p.AutoCloseDays = body.AutoCloseDays;
                 (p.ViewerRoleIds, p.ViewerUserIds, p.HiddenRoleIds, p.HiddenUserIds) = access;
                 if (buttons is not null) p.Buttons = buttons;
-                p.TextChannel = body.TextChannel ?? p.TextChannel;
                 p.VoiceChannel = body.VoiceChannel ?? p.VoiceChannel;
                 p.InactiveDeleteDays = body.InactiveDeleteDays ?? p.InactiveDeleteDays;
                 if (body.InactiveCategoryId is { } ic) p.InactiveCategoryId = ParseId(ic) is { } icId && guild.GetCategoryChannel(icId) is not null ? icId : null;
@@ -1762,7 +1758,7 @@ public sealed record ProjectUpdateBody(List<string>? StaffRoleIds, List<string>?
     List<string>? OpenRoleIds = null, bool? OpenRequireAll = null, string? GroupProjectKey = null, string? ParentKey = null,
     List<string>? StaffUserIds = null, List<string>? OpenUserIds = null,
     List<RecipientBody>? Recipients = null, bool? RecipientsOnPanel = null, TicketAccessBody? Access = null, List<TicketButtonBody>? Buttons = null,
-    bool? TextChannel = null, bool? VoiceChannel = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
+    bool? VoiceChannel = null, int? InactiveDeleteDays = null, string? InactiveCategoryId = null);
 /// <summary>Наблюдатели (видят без пинга) и исключения (не видят) проекта или кнопки.</summary>
 public sealed record TicketAccessBody(List<string>? ViewerRoleIds, List<string>? ViewerUserIds, List<string>? HiddenRoleIds, List<string>? HiddenUserIds);
 public sealed record TicketButtonBody(string? Kind, bool Enabled, string? Label, string? Emoji, string? Color, string? Who, bool ToInactive);

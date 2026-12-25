@@ -48,8 +48,7 @@ public sealed class TicketProject
     /// <summary>Исключения: не видят тикеты проекта, даже если входят в списки доступа (см. TicketAccess).</summary>
     public List<ulong> HiddenRoleIds { get; set; } = [];
     public List<ulong> HiddenUserIds { get; set; } = [];
-    /// <summary>Какие каналы создавать. Хотя бы один включён; без текстового сообщение тикета — в чате голосового.</summary>
-    public bool TextChannel { get; set; } = true;
+    /// <summary>Создавать голосовой канал. Текстовый создаётся всегда: в нём сообщение тикета с кнопками.</summary>
     public bool VoiceChannel { get; set; } = true;
     /// <summary>Настройки кнопок внутри тикета. Кнопки, которой нет в списке, — по умолчанию (<see cref="ButtonOf"/>).</summary>
     public List<TicketButton> Buttons { get; set; } = [];
@@ -166,7 +165,7 @@ public sealed class Ticket
     public ulong GuildId { get; set; }
     public string ProjectKey { get; set; } = "";
     public ulong UserId { get; set; }
-    /// <summary>Канал с сообщением тикета. У тикета без текстового канала — его голосовой (сообщение в чате голосового).</summary>
+    /// <summary>Канал с сообщением тикета.</summary>
     public ulong TextChannelId { get; set; }
     /// <summary>Голосовой канал; 0 — нет.</summary>
     public ulong VoiceChannelId { get; set; }
