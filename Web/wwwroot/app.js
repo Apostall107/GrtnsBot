@@ -6039,6 +6039,15 @@ function projectCard(p, mains = [], hasChildren = false) {
   const inTicket = ticketButtonsEditor(p, () => members.value().length > 0, () => recipients.value().length > 0);
   const voiceCh = toggle(p.voiceChannel !== false, "Create a voice channel");
   const abbreviation = h("input", { maxlength: "20", placeholder: "auto", value: p.abbreviation || "", style: "width:180px", "aria-label": "Project abbreviation" });
+  const nick = h("select", { "aria-label": "Nickname in channel names", style: "max-width:260px" }, h("option", { value: "profile" }, "Profile name"), h("option", { value: "server" }, "Server name"));
+  nick.value = p.serverNick ? "server" : "profile";
+  // Проект стал подпроектом или наоборот — выбор по умолчанию меняется вместе с ним
+  let nickDefault = parentSel.value ? "server" : "profile";
+  parentSel.addEventListener("change", () => {
+    const next = parentSel.value ? "server" : "profile";
+    if (nick.value === nickDefault) nick.value = next;
+    nickDefault = next;
+  });
   const channelNames = h("div", { class: "small", style: "margin-top:8px;overflow-wrap:anywhere" });
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
@@ -6050,7 +6059,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   const form = questionEditor(p);
   const autoClose = h("input", { type: "number", min: "2", max: "90", placeholder: "off", value: p.autoCloseDays ?? "", style: "width:100px" });
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
-    parentKey: parentSel.value, abbreviation: abbreviation.value, staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
+    parentKey: parentSel.value, abbreviation: abbreviation.value, serverNick: nick.value === "server", staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
     formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients(),
     buttons: inTicket.value(), voiceChannel: voiceCh.cb.checked
   }).then(r => {
@@ -6086,7 +6095,7 @@ function projectCard(p, mains = [], hasChildren = false) {
     autoCloseDays: autoClose.value === "" ? null : Number(autoClose.value),
     parentKey: parentSel.value, openRoleIds: openRoles.value(), openRequireAll: requireAll.cb.checked,
     openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel(),
-    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), voiceChannel: voiceCh.cb.checked, abbreviation: abbreviation.value
+    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), voiceChannel: voiceCh.cb.checked, abbreviation: abbreviation.value, serverNick: nick.value === "server"
   });
   const tracker = track(`Project ${p.name}`, body, async () => {
     // Открыть раздел, где не хватает данных: причина подписана на месте
@@ -6134,7 +6143,9 @@ function projectCard(p, mains = [], hasChildren = false) {
     h("div", { class: "field" }, fieldLabel("Channels of a ticket", "The text channel is always created: the ticket message with its buttons is there. Applies to new tickets."),
       voiceCh.el),
     h("div", { class: "field" }, fieldLabel("Abbreviation in channel names", "Empty — made automatically: several words become their first letters, one word stays whole, repeated words are skipped. Sub-ticket buttons have their own abbreviation on the Buttons tab. Tickets that are already open keep their names."),
-      abbreviation, channelNames),
+      abbreviation),
+    h("div", { class: "field" }, fieldLabel("Nickname in channel names", "The same for the text and the voice channel. Default: the profile name for a main project, the server name for a sub-project. A server name without letters or digits is replaced by the profile name. Tickets that are already open keep their names."),
+      nick, channelNames),
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Category for ticket channels", "Sub-projects without their own category use the main project's."), cat),
       h("div", { class: "field" }, fieldLabel("Auto-close after (days)", "Empty = never. The bot warns 24 h before closing; any message in the ticket resets the timer."), autoClose)));
@@ -10301,7 +10312,7 @@ const HELP = {
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
       "**Can see, no ping** and **Hidden from**: observers and exceptions, for the whole project or one button. Administrators always see every channel.",
       "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
-      "**Channels**: the text channel is always created, the voice channel can be switched off. Names are abbreviated (`wwm-pov-nc-nickname`); set your own abbreviation there or on the **Buttons** tab.",
+      "**Channels**: the text channel is always created, the voice channel can be switched off. Names are abbreviated (`wwm-pov-nc-nickname`); set your own abbreviation there or on the **Buttons** tab, and choose whose nickname to use: profile or server name.",
       "**Auto-close** quiet tickets after N days (warning 24 h before).",
       "Members can also **apply from the site** (Member → Home → Apply)."
     ]]],

@@ -226,10 +226,17 @@ public static class TicketRenderer
         return parts.Count == 0 ? "ticket" : string.Join('-', parts);
     }
 
-    /// <summary>Канал тикета: «wwm-pov-nc-ник». Ник всегда полный.</summary>
-    public static string TextChannelName(TicketProject p, string username, TicketRecipient? to = null)
+    /// <summary>
+    /// Ник заявителя для обоих каналов: имя на сервере или имя профиля — по настройке проекта.
+    /// Имя на сервере без букв и цифр (одни эмодзи) текстовому каналу не подходит — тогда имя профиля.
+    /// </summary>
+    public static string ChannelNick(TicketProject p, IGuildUser user) =>
+        p.UsesServerNick() && Words(user.DisplayName).Length > 0 ? user.DisplayName : user.Username;
+
+    /// <summary>Канал тикета: «wwm-pov-nc-ник». Ник (<see cref="ChannelNick"/>) всегда полный.</summary>
+    public static string TextChannelName(TicketProject p, string applicant, TicketRecipient? to = null)
     {
-        var nick = string.Join('-', Words(username));
+        var nick = string.Join('-', Words(applicant));
         var prefix = ChannelPrefix(p, to);
         var max = 100 - nick.Length - 1;
         if (prefix.Length > max) prefix = prefix[..max].TrimEnd('-');
@@ -238,7 +245,7 @@ public static class TicketRenderer
 
     public static string VoiceChannelName(TicketProject p, IGuildUser user, TicketRecipient? to = null)
     {
-        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", ChannelPrefix(p, to)), ("user", user.DisplayName));
+        var name = Tx.Get(user.GuildId, "ticket.voiceName", ("project", ChannelPrefix(p, to)), ("user", ChannelNick(p, user)));
         return name.Length <= 100 ? name : name[..100];
     }
 

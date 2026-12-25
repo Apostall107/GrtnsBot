@@ -50,6 +50,10 @@ public sealed class TicketProject
     public List<ulong> HiddenUserIds { get; set; } = [];
     /// <summary>Создавать голосовой канал. Текстовый создаётся всегда: в нём сообщение тикета с кнопками.</summary>
     public bool VoiceChannel { get; set; } = true;
+    /// <summary>Ник в названиях каналов: true — имя на сервере, false — имя профиля. null — по умолчанию (<see cref="UsesServerNick"/>).</summary>
+    public bool? ServerNick { get; set; }
+    /// <summary>По умолчанию у основного проекта имя профиля, у подпроекта — имя на сервере.</summary>
+    public bool UsesServerNick() => ServerNick ?? ParentKey is not null;
     /// <summary>Аббревиатура проекта в названиях каналов тикетов. null — сокращается сама (см. TicketRenderer.ChannelPrefix).</summary>
     public string? Abbreviation { get; set; }
     /// <summary>Настройки кнопок внутри тикета. Кнопки, которой нет в списке, — по умолчанию (<see cref="ButtonOf"/>).</summary>

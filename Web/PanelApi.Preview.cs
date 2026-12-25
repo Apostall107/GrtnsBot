@@ -173,6 +173,7 @@ public static partial class PanelApi
                 Name = string.IsNullOrWhiteSpace(body.Name) ? project.Name : body.Name.Trim(),
                 ParentKey = body.ParentKey is null ? project.ParentKey : body.ParentKey.Length == 0 ? null : body.ParentKey,
                 Abbreviation = body.Abbreviation ?? project.Abbreviation,
+                ServerNick = body.ServerNick ?? project.ServerNick,
                 StaffRoleIds = body.StaffRoleIds is null ? project.StaffRoleIds : ParseIds(body.StaffRoleIds),
                 MemberRoleIds = body.MemberRoleIds is null ? project.MemberRoleIds : ParseIds(body.MemberRoleIds),
                 StaffUserIds = body.StaffUserIds is null ? project.StaffUserIds : ParseIds(body.StaffUserIds).ToList(),
@@ -190,9 +191,10 @@ public static partial class PanelApi
                 Questions = body.Questions is null ? project.Questions
                     : body.Questions.Where(q => !string.IsNullOrWhiteSpace(q.Label)).Select(q => new TicketQuestion { Label = q.Label!.Trim() }).ToList()
             };
-            // Какими будут названия каналов: по одному на кнопку подтикета
+            // Какими будут названия каналов у того, кто смотрит: по одному на кнопку подтикета
+            var nick = user.UserId() is { } me && guild.GetUser(me) is { } member ? TicketRenderer.ChannelNick(draft, member) : "nickname";
             var channels = draft.Recipients.Cast<TicketRecipient?>().DefaultIfEmpty(null)
-                .Select(r => new { button = r?.Name, name = TicketRenderer.TextChannelName(draft, "nickname", r) }).ToList();
+                .Select(r => new { button = r?.Name, name = TicketRenderer.TextChannelName(draft, nick, r) }).ToList();
             return Results.Ok(new { message = SampleTicketPreview(guild, user, ticketStore, draft), channels });
         });
     }
