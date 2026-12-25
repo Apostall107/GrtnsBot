@@ -769,7 +769,7 @@ public static partial class PanelApi
                     p.ParentKey is { } pk ? tickets.FindProject(guildId, pk) : null)))
                 .Select(p =>
             {
-                var open = p.Recipients.Count > 0 ? null : tickets.FindOpenTicket(guildId, me, p.Key);
+                var open = tickets.FindOpenTicket(guildId, me, p.Key);
                 var group = lfgProjects.Find(guildId, p.GroupProjectKey);
                 return new
                 {
@@ -779,12 +779,12 @@ public static partial class PanelApi
                     hasRoles = member is not null && TicketService.AlreadyHasRoles(p, member) is not null,
                     openTicketUrl = open is not null && guild.GetTextChannel(open.TextChannelId) is not null
                         ? $"https://discord.com/channels/{guildId}/{open.TextChannelId}" : null,
-                    // Кнопки подтикетов: у каждой свой открытый тикет и, если задана, своя анкета
+                    // Кнопки подтикетов: открытый тикет один на всю систему, анкета у каждой может быть своя
                     recipients = p.Recipients.Select(r => new
                     {
                         id = r.Id, name = r.Name,
-                        openTicketUrl = tickets.FindOpenTicket(guildId, me, p.Key, r.Id) is { } mine && guild.GetTextChannel(mine.TextChannelId) is not null
-                            ? $"https://discord.com/channels/{guildId}/{mine.TextChannelId}" : null,
+                        openTicketUrl = open is not null && guild.GetTextChannel(open.TextChannelId) is not null
+                            ? $"https://discord.com/channels/{guildId}/{open.TextChannelId}" : null,
                         questions = TicketService.QuestionsOf(p, r.Id).Select(QuestionDto)
                     }),
                     questions = TicketService.QuestionsOf(p, null) is { Count: > 0 } form ? form.Select(QuestionDto) : null

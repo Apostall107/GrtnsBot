@@ -91,7 +91,15 @@ public sealed class TicketStore
 
     // ---------- Тикеты ----------
 
+    /// <summary>Активные тикеты сервера (без неактивных).</summary>
     public IReadOnlyList<Ticket> GetTickets(ulong guildId)
+    {
+        lock (_lock)
+            return _data.Tickets.Where(t => t.GuildId == guildId && t.InactiveAt is null).ToList();
+    }
+
+    /// <summary>Все тикеты сервера, у которых есть каналы: активные и неактивные.</summary>
+    public IReadOnlyList<Ticket> GetAllTickets(ulong guildId)
     {
         lock (_lock)
             return _data.Tickets.Where(t => t.GuildId == guildId).ToList();
@@ -103,10 +111,19 @@ public sealed class TicketStore
             return _data.Tickets.Find(t => t.Id == id);
     }
 
-    public Ticket? FindOpenTicket(ulong guildId, ulong userId, string projectKey, string? recipientId = null)
+    /// <summary>Активный тикет человека в этой тикет-системе — он может быть только один, какая бы кнопка ни была нажата.</summary>
+    public Ticket? FindOpenTicket(ulong guildId, ulong userId, string projectKey)
     {
         lock (_lock)
-            return _data.Tickets.Find(t => t.GuildId == guildId && t.UserId == userId && t.ProjectKey == projectKey && t.Recipient?.Id == recipientId);
+            return _data.Tickets.Find(t => t.GuildId == guildId && t.UserId == userId && t.ProjectKey == projectKey && t.InactiveAt is null);
+    }
+
+    /// <summary>Неактивный тикет этого человека с той же кнопкой — вернётся при новом открытии (последний, если их несколько).</summary>
+    public Ticket? FindInactiveTicket(ulong guildId, ulong userId, string projectKey, string? recipientId = null)
+    {
+        lock (_lock)
+            return _data.Tickets.Where(t => t.GuildId == guildId && t.UserId == userId && t.ProjectKey == projectKey && t.Recipient?.Id == recipientId &&
+                t.InactiveAt is not null).MaxBy(t => t.InactiveAt);
     }
 
     public void AddTicket(Ticket ticket)

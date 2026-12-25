@@ -7,6 +7,8 @@ namespace LfgBot.Services;
 public static class TicketRenderer
 {
     public const string DefaultCategoryName = "Tickets";
+    /// <summary>Общая категория неактивных тикетов (создаётся скрытой, когда появляется первый).</summary>
+    public const string InactiveCategoryName = "Inactive tickets";
 
     // ---------- Панель в канале ----------
     /// <summary>Тексты по умолчанию — <see cref="PanelDefs.Tickets"/>, свои — из веб-админки (PanelTextStore).</summary>
@@ -56,10 +58,12 @@ public static class TicketRenderer
         .WithLabel(Tx.Clip(r.Name, 80))
         .WithCustomId($"{prefix}:{project.Key}:{r.Id}")
         .WithEmote(LfgProjectStore.ToEmote(r.Emoji) ?? new Emoji("🎫"))
-        .WithStyle(r.Color switch
-        {
-            "Grey" => ButtonStyle.Secondary, "Green" => ButtonStyle.Success, "Red" => ButtonStyle.Danger, _ => ButtonStyle.Primary
-        });
+        .WithStyle(Style(r.Color));
+
+    private static ButtonStyle Style(string? color) => color switch
+    {
+        "Grey" => ButtonStyle.Secondary, "Green" => ButtonStyle.Success, "Red" => ButtonStyle.Danger, _ => ButtonStyle.Primary
+    };
 
     // ---------- Сообщение внутри тикета ----------
     public const int MaxCustomTextLength = 4000;
@@ -73,7 +77,7 @@ public static class TicketRenderer
         var gid = t.GuildId;
         var sb = new StringBuilder();
         sb.AppendText(Tx.Get(gid, "ticket.msg.applicant", ("user", $"<@{t.UserId}>")));
-        sb.AppendText(Tx.Get(gid, "ticket.msg.voice", ("channel", $"<#{t.VoiceChannelId}>")));
+        if (t.VoiceChannelId != 0 && t.VoiceChannelId != t.TextChannelId) sb.AppendText(Tx.Get(gid, "ticket.msg.voice", ("channel", $"<#{t.VoiceChannelId}>")));
         if (t.Recipient is { } to)
             sb.AppendText(Tx.Get(gid, "ticket.msg.recipient", ("recipient", Format.Sanitize(to.Name)),
                 ("mentions", string.Join(", ", to.RoleIds.Select(r => $"<@&{r}>").Concat(to.UserIds.Select(u => $"<@{u}>"))))));
@@ -82,9 +86,14 @@ public static class TicketRenderer
                 p.StaffRoleIds.Select(r => $"<@&{r}>").Concat(p.StaffUserIds.Select(u => $"<@{u}>"))))));
         if (p is { MemberRoleIds.Count: > 0 })
             sb.AppendText(Tx.Get(gid, "ticket.msg.roles", ("roles", string.Join(", ", p.MemberRoleIds.Select(r => $"<@&{r}>")))));
-        var status = t.ApprovedBy is { } by
-            ? Tx.Get(gid, "ticket.msg.approved", ("user", $"<@{by}>"))
-            : Tx.Get(gid, "ticket.msg.howTo");
+        if (t.ClaimedBy is { } claimed && t.InactiveAt is null)
+            sb.AppendText(Tx.Get(gid, "ticket.msg.claimed", ("user", $"<@{claimed}>")));
+        // Общая подсказка описывает стандартные Approve / Deny / Close — со своими кнопками она была бы неверной
+        var status = t.InactiveAt is { } since
+            ? Tx.Get(gid, "ticket.msg.inactive", ("time", $"<t:{since.ToUnixTimeSeconds()}:R>"))
+            : t.ApprovedBy is { } by
+                ? Tx.Get(gid, "ticket.msg.approved", ("user", $"<@{by}>"))
+                : p is { Buttons.Count: > 0 } || p is { Recipients.Count: > 0 } ? "" : Tx.Get(gid, "ticket.msg.howTo");
         if (status.Length > 0)
         {
             sb.AppendLine();
@@ -94,7 +103,7 @@ public static class TicketRenderer
         var embed = new EmbedBuilder()
             .WithTitle(Tx.Get(gid, "ticket.msg.title", ("project", DisplayName(p))))
             .WithDescription(sb.ToString())
-            .WithColor(Tx.Color(gid, t.ApprovedBy is null ? "color.ticket.open" : "color.ticket.approved"))
+            .WithColor(Tx.Color(gid, t.InactiveAt is not null ? "color.ticket.inactive" : t.ApprovedBy is null ? "color.ticket.open" : "color.ticket.approved"))
             .WithFooter(Tx.Get(gid, "ticket.msg.footer", ("id", t.Id)))
             .WithTimestamp(t.CreatedAt)
             .Build();
@@ -120,20 +129,31 @@ public static class TicketRenderer
         // Без ролей на Approve (разбор POV с ментором и т.п.) — «✅ Готово» вместо Approve/Deny
         var withRoles = p is null || p.MemberRoleIds.Count > 0;
         var builder = new ComponentBuilder();
-        if (withRoles)
-            builder
-                .WithButton(PanelDefs.Label(t.GuildId, PanelDefs.TicketMessage, "approve"), $"ticket:approve:{t.Id}", ButtonStyle.Success, new Emoji("✅"),
-                    disabled: t.ApprovedBy is not null)
-                .WithButton(PanelDefs.Label(t.GuildId, PanelDefs.TicketMessage, "deny"), $"ticket:deny:{t.Id}", ButtonStyle.Secondary, new Emoji("❌"),
-                    disabled: t.ApprovedBy is not null);
-        else
-            builder.WithButton(Tx.Get(gid, "ticket.doneButton"), $"ticket:approve:{t.Id}", ButtonStyle.Success, new Emoji("✅"),
-                disabled: t.ApprovedBy is not null);
-        var comps = builder
-            .WithButton(PanelDefs.Label(t.GuildId, PanelDefs.TicketMessage, "close"), $"ticket:close:{t.Id}", ButtonStyle.Danger, new Emoji("🔒"))
-            .Build();
-
-        return (embeds.ToArray(), comps);
+        if (t.InactiveAt is not null)
+        {
+            // Неактивный видят только администраторы: вернуть в работу или удалить совсем
+            builder.WithButton(Tx.Get(gid, "ticket.reopenButton"), $"ticket:reopen:{t.Id}", ButtonStyle.Success, new Emoji("♻️"))
+                .WithButton(PanelDefs.Label(gid, PanelDefs.TicketMessage, "close"), $"ticket:close:{t.Id}", ButtonStyle.Danger, new Emoji("🔒"));
+            return (embeds.ToArray(), builder.Build());
+        }
+        void Add(string kind, string label, string emoji, ButtonStyle style, bool disabled, int row = 0)
+        {
+            var b = p?.ButtonOf(kind);
+            if (b is { Enabled: false }) return;
+            builder.WithButton(Clip(b?.Label ?? label, 80), $"ticket:{kind}:{t.Id}", b?.Color is null ? style : Style(b.Color),
+                LfgProjectStore.ToEmote(b?.Emoji) ?? new Emoji(emoji), disabled: disabled, row: row);
+        }
+        Add(TicketButton.Approve, withRoles ? PanelDefs.Label(gid, PanelDefs.TicketMessage, "approve") : Tx.Get(gid, "ticket.doneButton"), "✅",
+            ButtonStyle.Success, t.ApprovedBy is not null);
+        if (withRoles) Add(TicketButton.Deny, PanelDefs.Label(gid, PanelDefs.TicketMessage, "deny"), "❌", ButtonStyle.Secondary, t.ApprovedBy is not null);
+        Add(TicketButton.Close, PanelDefs.Label(gid, PanelDefs.TicketMessage, "close"), "🔒", ButtonStyle.Danger, false);
+        if (p is not null)
+        {
+            Add(TicketButton.Claim, Tx.Get(gid, "ticket.claimButton"), "🙋", ButtonStyle.Primary, t.ApprovedBy is not null, 1);
+            Add(TicketButton.Ping, Tx.Get(gid, "ticket.pingButton"), "🔔", ButtonStyle.Secondary, t.ApprovedBy is not null, 1);
+            Add(TicketButton.Call, Tx.Get(gid, "ticket.callButton"), "📣", ButtonStyle.Secondary, t.ApprovedBy is not null, 1);
+        }
+        return (embeds.ToArray(), builder.Build());
     }
 
     private static string Clip(string text, int max) =>

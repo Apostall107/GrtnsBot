@@ -55,7 +55,7 @@ public static partial class PanelApi
         });
 
         g.MapPut("/panels/{id}", async (ulong guildId, string id, TicketPanelBody body, DiscordSocketClient client, TicketStore tickets,
-            TicketMessageService ticketMessages, [FromServices] TicketPanelStore panels, [FromServices] TicketPanelService service) =>
+            TicketMessageService ticketMessages, TicketService ticketService, [FromServices] TicketPanelStore panels, [FromServices] TicketPanelService service) =>
         {
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             if (panels.Find(id) is not { } panel || panel.GuildId != guildId) return Error("This panel no longer exists.");
@@ -70,6 +70,11 @@ public static partial class PanelApi
                 if (tickets.FindProject(guildId, key) is not { } type) continue;
                 var (recipients, buttonError) = ParseRecipients(guild, type, edit.Recipients ?? []);
                 if (recipients is null) return Error($"{type.Name}: {buttonError}");
+                if (CheckHidden(guild, type, new TicketProject
+                    {
+                        StaffRoleIds = type.StaffRoleIds, StaffUserIds = type.StaffUserIds, Recipients = recipients, ViewerRoleIds = type.ViewerRoleIds,
+                        ViewerUserIds = type.ViewerUserIds, HiddenRoleIds = type.HiddenRoleIds, HiddenUserIds = type.HiddenUserIds
+                    }) is { } hiddenError) return Error($"{type.Name}: {hiddenError}");
                 changed.Add(new TicketProject { Key = key, Name = type.Name, Recipients = recipients, RecipientsOnPanel = edit.OnPanel });
             }
             if ((service.CheckSize(guildId, panel.Title, keys, [.. changed]) ?? service.CheckPanels(guildId, [.. changed], id)) is { } tooMany)
@@ -87,8 +92,10 @@ public static partial class PanelApi
                 var type = tickets.FindProject(guildId, c.Key)!;
                 othersToo |= PanelLook(type) != PanelLook(c);
                 var textChanged = ButtonTextsChanged(type, c.Recipients);
+                var lookBefore = TicketLook(type);
                 tickets.UpdateProject(guildId, c.Key, p => { p.Recipients = c.Recipients; p.RecipientsOnPanel = c.RecipientsOnPanel; });
-                if (textChanged) await ticketMessages.RefreshProjectAsync(guildId, c.Key);
+                if (lookBefore != TicketLook(tickets.FindProject(guildId, c.Key)!)) ticketService.ApplySettings(guild, c.Key);
+                else if (textChanged) await ticketMessages.RefreshProjectAsync(guildId, c.Key);
             }
             // Уже опубликована — сообщение обновится на месте; кнопки подпроекта могут стоять и на других панелях
             if (othersToo) await service.RefreshAllAsync(guildId);

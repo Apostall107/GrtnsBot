@@ -287,10 +287,17 @@ public static class BotTextCatalog
         T("ticket.msg.roles", "Roles-on-approve line (- = hide)", "Roles on approve: {roles}", "{roles}", 1000, optional: true);
         T("ticket.msg.howTo", "How it works (- = hide)", "Leadership can **Approve** (the role is given and the ticket closes) or **Deny** (with a reason sent to the applicant). Anyone here can **Close** the ticket.", null, 2000, optional: true);
         T("ticket.msg.approved", "Approved line", "✅ **Approved** by {user}", "{user}", 500);
+        T("ticket.msg.inactive", "Inactive line (seen by administrators)", "💤 **Inactive** since {time}. It comes back when the applicant opens this ticket again.", "{time}", 1000);
+        T("ticket.msg.claimed", "Taken in work line", "🙋 In work: {user}", "{user}", 500);
+        T("ticket.claimButton", "Button: take in work", "Take in work", null, 80);
+        T("ticket.pingButton", "Button: ping reviewers again", "Ping reviewers", null, 80);
+        T("ticket.callButton", "Button: call the applicant", "Call applicant", null, 80);
+        T("ticket.reopenButton", "Button: return an inactive ticket", "Return to work", null, 80);
         T("ticket.msg.footer", "Footer", "Ticket {id}", "{id}", Footer);
         T("ticket.msg.formTitle", "Form answers: title", "📝 Application form", null, Title);
         C("color.ticket.open", "Stripe color: open", 0xE67E22);
         C("color.ticket.approved", "Stripe color: approved", 0x2ECC71);
+        C("color.ticket.inactive", "Stripe color: inactive", 0x747F8D);
         C("color.ticket.form", "Stripe color: form answers", 0x3498DB);
         C("color.ticket.custom", "Stripe color: project text", 0x979C9F);
 
@@ -309,6 +316,7 @@ public static class BotTextCatalog
         T("ticket.form.badBirthday", "Form: birthday answer not a date", "«{question}» — write the date as DD.MM, e.g. 05.02 (or 05.02.1998).", "{question}", 500);
         T("ticket.form.tooLong", "Form: answer too long", "«{question}» — up to {max} characters.", "{question}, {max}", 500);
         T("ticket.created", "Ticket created", "✅ Ticket created: {channel}", "{channel}", 500);
+        T("ticket.reopened", "Ticket returned from inactive", "♻️ Your ticket is open again: {channel}", "{channel}", 500);
         T("ticket.alreadyHasRoles", "Already has all roles of the project", "You already have {roles} — no need to open a **{project}** ticket.", "{project}, {roles}", 500);
         T("ticket.alreadyOpen", "Already has an open ticket", "You already have an open {project} ticket: {channel}", "{project}, {channel}", 500);
         T("ticket.creating", "Already being created", "Your ticket is already being created…", null, 500);
@@ -327,6 +335,7 @@ public static class BotTextCatalog
         T("ticket.reason", "Reason line", "**Reason:** {reason}", "{reason}", 700);
         T("ticket.viaWebsite", "Mark after the name for website actions", " (website)", null, 50, optional: true);
         T("ticket.closingIn", "Closing soon", "🔒 This ticket will close in {seconds} seconds.", "{seconds}", 500);
+        T("ticket.hidingIn", "Becoming inactive soon", "💤 The review is finished: this ticket will be hidden in {seconds} seconds. Open it again to continue in the same channel.", "{seconds}", 500);
         T("ticket.dm.approved", "DM: approved", "✅ Your application to **{project}** on **{server}** was approved. You got: **{roles}**.", "{project}, {server}, {roles}", 2000);
         T("ticket.dm.denied", "DM: denied", "❌ Your application to **{project}** on **{server}** was declined.", "{project}, {server}", 1500);
         T("ticket.deny.title", "Deny window: title", "Deny the application", null, ModalTitle);
@@ -341,7 +350,16 @@ public static class BotTextCatalog
         T("ticket.rolesPartlyFailed", "Some roles not given", "⚠️ Couldn't give {roles} — move my role above them in Server Settings → Roles. The ticket stays open; close it when the roles are sorted out.", "{roles}", 1000);
         T("ticket.projectDeleted", "Project deleted", "This project was deleted.", null, 500);
         T("ticket.gone", "Ticket no longer active", "This ticket is no longer active.", null, 500);
-        T("ticket.close.question", "Close: question", "Close this ticket? Both the text and voice channels will be deleted.", null, 1000);
+        T("ticket.close.question", "Close: question", "Close this ticket? Its channels will be deleted.", null, 1000);
+        T("ticket.hide.question", "Close → inactive: question", "Finish this ticket? It will be hidden and comes back when the applicant opens it again.", null, 1000);
+        T("ticket.claimed", "Taken in work (in the ticket)", "🙋 {user} took this ticket in work.", "{user}", 500);
+        T("ticket.released", "Released (in the ticket)", "↩️ {user} is no longer working on this ticket.", "{user}", 500);
+        T("ticket.pingMsg", "Reviewers pinged again", "🔔 {reviewers} — {by} asks you to look at this ticket.", "{reviewers}, {by}", 1500);
+        T("ticket.callMsg", "Applicant called", "📣 {applicant}, {by} is waiting for you here.", "{applicant}, {by}", 1500);
+        T("ticket.pingWait", "Pinged recently", "Already pinged a moment ago. Try again {time}.", "{time}", 500);
+        T("ticket.noReviewers", "Nobody to ping", "This ticket has no reviewers to ping.", null, 500);
+        T("ticket.otherOpen", "Return: the applicant has another open ticket", "The applicant already has another open {project} ticket — finish it first.", "{project}", 500);
+        T("ticket.onlyStaffPress", "Button only for reviewers", "Only the reviewers of this {project} ticket can use this button.", "{project}", 500);
         T("ticket.close.confirm", "Close: confirm button", "Close ticket", null, Button);
         T("ticket.close.already", "Already closed", "This ticket is already closed.", null, 500);
         T("ticket.close.closing", "Closing…", "Closing…", null, 200);
