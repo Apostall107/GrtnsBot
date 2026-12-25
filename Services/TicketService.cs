@@ -188,14 +188,12 @@ public sealed class TicketService(
             var access = await AccessOfAsync(guild, project, recipient, user.Id);
             var overwrites = new Optional<IEnumerable<Overwrite>>(BuildOverwrites(guild, access));
 
-            ITextChannel? text = null;
-            if (project.TextChannel || !project.VoiceChannel)
-                text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user, recipient), p =>
-                {
-                    p.CategoryId = categoryId;
-                    p.PermissionOverwrites = overwrites;
-                    p.Topic = Tx.Get(guild.Id, "ticket.topic", ("project", TicketRenderer.DisplayName(project)), ("user", user.Username));
-                });
+            ITextChannel text = await guild.CreateTextChannelAsync(TicketRenderer.TextChannelName(project, user, recipient), p =>
+            {
+                p.CategoryId = categoryId;
+                p.PermissionOverwrites = overwrites;
+                p.Topic = Tx.Get(guild.Id, "ticket.topic", ("project", TicketRenderer.DisplayName(project)), ("user", user.Username));
+            });
 
             IVoiceChannel? voice = null;
             if (project.VoiceChannel)
@@ -209,18 +207,16 @@ public sealed class TicketService(
                 }
                 catch
                 {
-                    if (text is not null) await text.DeleteAsync(); // не оставляем полутикет
+                    await text.DeleteAsync(); // не оставляем полутикет
                     throw;
                 }
-            // Без текстового канала сообщение тикета — в чате голосового
-            var main = text ?? voice!;
 
             var ticket = new Ticket
             {
                 GuildId = guild.Id,
                 ProjectKey = project.Key,
                 UserId = user.Id,
-                TextChannelId = main.Id,
+                TextChannelId = text.Id,
                 VoiceChannelId = voice?.Id ?? 0,
                 Access = Granted(access),
                 Answers = Clean(answers),
@@ -232,7 +228,7 @@ public sealed class TicketService(
 
             try
             {
-                await messages.PostAsync(main, ticket, project);
+                await messages.PostAsync(text, ticket, project);
             }
             catch (Exception ex)
             {
@@ -272,7 +268,7 @@ public sealed class TicketService(
     public async Task DeleteChannelsAsync(Ticket ticket)
     {
         var guild = client.GetGuild(ticket.GuildId);
-        foreach (var id in new[] { ticket.VoiceChannelId, ticket.TextChannelId }.Where(id => id != 0).Distinct())
+        foreach (var id in new[] { ticket.VoiceChannelId, ticket.TextChannelId }.Where(id => id != 0))
         {
             try
             {
@@ -322,7 +318,7 @@ public sealed class TicketService(
     // Права каналов меняются по одному: возврат, скрытие и обновление доступа не должны перебить друг друга
     private readonly SemaphoreSlim _channels = new(1, 1);
 
-    /// <summary>Разбор закончен: запись в архив, каналы скрыты от всех, отдельный голосовой удалён. Вернётся при новом открытии.</summary>
+    /// <summary>Разбор закончен: запись в архив, текстовый канал скрыт от всех, голосовой удалён. Вернётся при новом открытии.</summary>
     public async Task DeactivateAsync(Ticket ticket, string outcome, IUser? by, string? reason)
     {
         await _channels.WaitAsync();
@@ -348,10 +344,10 @@ public sealed class TicketService(
     /// <summary>Неактивный тикет, который не удалось скрыть сразу (Discord был недоступен), — скрыть сейчас.</summary>
     public async Task EnsureHiddenAsync(SocketGuild guild, Ticket ticket)
     {
-        var extraVoice = ticket.VoiceChannelId != 0 && ticket.VoiceChannelId != ticket.TextChannelId;
+        var hasVoice = ticket.VoiceChannelId != 0;
         var visible = guild.GetTextChannel(ticket.TextChannelId)?.PermissionOverwrites
             .Any(o => o.TargetId != client.CurrentUser.Id && o.Permissions.ViewChannel == PermValue.Allow) == true;
-        if (!extraVoice && !visible) return;
+        if (!hasVoice && !visible) return;
         await _channels.WaitAsync();
         try { await HideAsync(ticket.Id); }
         finally { _channels.Release(); }
@@ -378,8 +374,7 @@ public sealed class TicketService(
                     logger.LogWarning(ex, "Moving inactive ticket {TicketId} to its category failed", t.Id);
                 }
             }
-            // Тикет только с голосовым: переписка в его чате, поэтому канал остаётся скрытым и вернётся вместе с тикетом
-            if (t.VoiceChannelId == 0 || t.VoiceChannelId == t.TextChannelId) return;
+            if (t.VoiceChannelId == 0) return;
             if (guild.GetVoiceChannel(t.VoiceChannelId) is { } voice) await voice.DeleteAsync();
             store.UpdateTicket(t.Id, x => x.VoiceChannelId = 0);
         }
@@ -496,7 +491,7 @@ public sealed class TicketService(
         if (changed.Count > 0)
         {
             var add = BuildOverwrites(guild, wanted).Where(o => changed.Contains(o.TargetId)).ToList();
-            foreach (var channel in new SocketGuildChannel?[] { main, t.VoiceChannelId == t.TextChannelId ? null : guild.GetVoiceChannel(t.VoiceChannelId) })
+            foreach (var channel in new SocketGuildChannel?[] { main, guild.GetVoiceChannel(t.VoiceChannelId) })
                 if (channel is not null)
                 {
                     var next = channel.PermissionOverwrites.Where(o => !changed.Contains(o.TargetId)).Concat(add).ToList();

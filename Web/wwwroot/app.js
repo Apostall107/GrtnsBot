@@ -6039,15 +6039,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   const who = accessEditor(p.access, null, "See every ticket of this project, but aren't pinged and can't use the reviewers' buttons.",
     "Don't see tickets of this project. A person named personally wins over a role, both ways: a hidden role doesn't affect someone added by name, a hidden person doesn't see it whatever their roles are. Role against role — hidden wins. The server owner and administrators can't be hidden from.");
   const inTicket = ticketButtonsEditor(p, () => members.value().length > 0, () => recipients.value().length > 0);
-  const textCh = toggle(p.textChannel !== false, "Create a text channel");
   const voiceCh = toggle(p.voiceChannel !== false, "Create a voice channel");
-  const channelError = h("div", { class: "error-text small", role: "alert" });
-  const checkChannels = () => {
-    const none = !textCh.cb.checked && !voiceCh.cb.checked;
-    channelError.textContent = none ? "Choose at least one: text or voice." : "";
-    return none ? "choose at least one channel: text or voice." : null;
-  };
-  for (const c of [textCh.cb, voiceCh.cb]) c.addEventListener("change", checkChannels);
   const cat = channelSelect("categories", "Default category “Tickets”");
   if (p.category) cat.value = p.category.id;
   const text = h("textarea", { maxlength: "4000", placeholder: "Markdown works. {applicant} = applicant mention, {project} = project name" });
@@ -6060,7 +6052,7 @@ function projectCard(p, mains = [], hasChildren = false) {
   const preview = livePreview(() => gApi("POST", `/tickets/projects/${encodeURIComponent(p.key)}/preview`, {
     staffRoleIds: staff.value(), memberRoleIds: members.value(), customText: text.value, name: nameIn.value,
     formEnabled: form.enabled(), questions: form.value(), staffUserIds: staffUsers.value(), recipients: previewRecipients(),
-    buttons: inTicket.value(), voiceChannel: textCh.cb.checked && voiceCh.cb.checked
+    buttons: inTicket.value(), voiceChannel: voiceCh.cb.checked
   }), "Ticket message preview");
   // На вкладке Buttons — сама панель с кнопками; сообщение тикета под ней — для выбранной кнопки (сервер показывает первую из списка)
   const panelPreview = projectButtonsPreview(p, () => ({ name: nameIn.value.trim(), onPanel: recipients.onPanel(), buttons: recipients.value() }));
@@ -6091,11 +6083,11 @@ function projectCard(p, mains = [], hasChildren = false) {
     autoCloseDays: autoClose.value === "" ? null : Number(autoClose.value),
     parentKey: parentSel.value, openRoleIds: openRoles.value(), openRequireAll: requireAll.cb.checked,
     openUserIds: openUsers.value(), staffUserIds: staffUsers.value(), recipients: recipients.value(), recipientsOnPanel: recipients.onPanel(),
-    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), textChannel: textCh.cb.checked, voiceChannel: voiceCh.cb.checked
+    access: who.value(), buttons: inTicket.value(), inactiveDeleteDays: inTicket.days(), inactiveCategoryId: inTicket.category(), voiceChannel: voiceCh.cb.checked
   });
   const tracker = track(`Project ${p.name}`, body, async () => {
     // Открыть раздел, где не хватает данных: причина подписана на месте
-    const problem = [["buttons", recipients.check], ["inticket", inTicket.check], ["channels", checkChannels]].find(([, check]) => check());
+    const problem = [["buttons", recipients.check], ["inticket", inTicket.check]].find(([, check]) => check());
     if (problem) tabs.nav.querySelector(`[data-k="${problem[0]}"]`).click();
     const missing = problem && problem[1]();
     if (missing) { toast(`${p.name} — ${missing}`, "error"); return false; }
@@ -6136,8 +6128,8 @@ function projectCard(p, mains = [], hasChildren = false) {
       h("div", { class: "row", style: "justify-content:flex-end" }, counter)));
   const formPanel = h("div", { class: "form-section" }, form.el);
   const channels = h("div", { class: "form-section" },
-    h("div", { class: "field" }, fieldLabel("Channels of a ticket", "At least one. Without a text channel the ticket message with its buttons is in the voice channel's chat. Applies to new tickets."),
-      textCh.el, voiceCh.el, channelError),
+    h("div", { class: "field" }, fieldLabel("Channels of a ticket", "The text channel is always created: the ticket message with its buttons is there. Applies to new tickets."),
+      voiceCh.el),
     h("div", { class: "grid2" },
       h("div", { class: "field" }, fieldLabel("Category for ticket channels", "Sub-projects without their own category use the main project's."), cat),
       h("div", { class: "field" }, fieldLabel("Auto-close after (days)", "Empty = never. The bot warns 24 h before closing; any message in the ticket resets the timer."), autoClose)));
@@ -10727,7 +10719,7 @@ const HELP = {
       "**Deny** with a reason sent to the applicant by DM. **Archive** of every closed ticket with search.",
       "**Can see, no ping** and **Hidden from**: observers and exceptions, for the whole project or one button. Administrators always see every channel.",
       "**In the ticket**: which buttons a ticket has, their text and look, who can press them (by default only the reviewers), and whether they delete the ticket or make it **inactive** (hidden; it comes back when the applicant opens it again).",
-      "**Channels**: a text channel, a voice channel or both.",
+      "**Channels**: the text channel is always created, the voice channel can be switched off.",
       "**Auto-close** quiet tickets after N days (warning 24 h before).",
       "Members can also **apply from the site** (Member → Home → Apply)."
     ]]],
