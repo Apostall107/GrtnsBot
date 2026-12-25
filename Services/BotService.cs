@@ -88,8 +88,14 @@ public sealed class BotService(
     private async Task RefreshPanelsAsync()
     {
         var panels = services.GetRequiredService<PanelService>();
+        var statics = services.GetRequiredService<StaticsCleanup>();
+        statics.Unstick();
         // Nothing is checked or forgotten before the servers are fully loaded in the cache
         await GuildCache.WaitAllAsync(client, TimeSpan.FromMinutes(2));
+
+        // The Statics feature is removed: delete its posts, panels and data once
+        try { await statics.RunAsync(); }
+        catch (Exception ex) { logger.LogWarning(ex, "Statics cleanup failed"); }
 
         // Panels whose record was lost (e.g. the bot couldn't see the server for a while) are found in the channels and linked again
         var relinker = services.GetRequiredService<PanelRelinker>();
@@ -111,14 +117,6 @@ public sealed class BotService(
             {
                 logger.LogWarning(ex, "Failed to refresh {Key} panels on {Guild}", def.Key, guild.Name);
             }
-        }
-
-        // Посты статиков: актуальные класс, GS, CP и сервер персонажей (и новый вид поста после обновления бота)
-        var statics = services.GetRequiredService<StaticService>();
-        foreach (var guild in client.Guilds.Where(GuildCache.Loaded))
-        {
-            try { await statics.RefreshAllAsync(guild.Id); }
-            catch (Exception ex) { logger.LogWarning(ex, "Failed to refresh static posts on {Guild}", guild.Name); }
         }
 
         // Панели ролей: новые кнопки (например, «My roles») появляются в уже опубликованных
