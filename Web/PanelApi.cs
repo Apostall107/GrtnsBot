@@ -451,7 +451,8 @@ public static partial class PanelApi
             buttons.Add(new TicketButton
             {
                 Kind = kind, Enabled = b.Enabled, Label = label, Emoji = emoji, ToInactive = b.ToInactive,
-                Who = b.Who is TicketButton.Reviewers or TicketButton.Staff or TicketButton.Anyone ? b.Who : null,
+                Who = b.Who is TicketButton.Reviewers or TicketButton.Staff or TicketButton.Anyone ||
+                      (b.Who is TicketButton.Applicant or TicketButton.ApplicantStaff && TicketButton.ForApplicant.Contains(kind)) ? b.Who : null,
                 Color = b.Color is "Blurple" or "Grey" or "Green" or "Red" ? b.Color : null
             });
         }

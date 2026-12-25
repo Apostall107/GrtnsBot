@@ -317,7 +317,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
         if (!CanClose(ticket))
         {
-            await RespondAsync(T("ticket.onlyStaffPress", ("project", store.FindProject(ticket.GuildId, ticket.ProjectKey)?.Name)), ephemeral: true);
+            await RespondAsync(OnlyFor(store.FindProject(ticket.GuildId, ticket.ProjectKey), ticket, TicketButton.Close), ephemeral: true);
             return;
         }
 
@@ -344,7 +344,7 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         }
         if (!CanClose(ticket)) // настройку могли поменять, пока был открыт вопрос
         {
-            await RespondAsync(T("ticket.onlyStaffPress", ("project", store.FindProject(ticket.GuildId, ticket.ProjectKey)?.Name)), ephemeral: true);
+            await RespondAsync(OnlyFor(store.FindProject(ticket.GuildId, ticket.ProjectKey), ticket, TicketButton.Close), ephemeral: true);
             return;
         }
 
@@ -408,9 +408,17 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
             return null;
         }
         if (CanPress(project, ticket, button)) return (ticket, project);
-        await RespondAsync(T("ticket.onlyStaffPress", ("project", project.Name)), ephemeral: true);
+        await RespondAsync(OnlyFor(project, ticket, button), ephemeral: true);
         return null;
     }
+
+    /// <summary>Отказ: кому доступна кнопка.</summary>
+    private string OnlyFor(TicketProject? project, Ticket ticket, string button) => T(ticket.InactiveAt is null ? project?.PressedBy(button) switch
+    {
+        TicketButton.Applicant => "ticket.onlyApplicantPress",
+        TicketButton.ApplicantStaff => "ticket.onlyApplicantStaffPress",
+        _ => "ticket.onlyStaffPress"
+    } : "ticket.onlyStaffPress", ("project", project?.Name));
 
     private static readonly ConcurrentDictionary<string, DateTimeOffset> Pinged = new();
 

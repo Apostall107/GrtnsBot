@@ -69,11 +69,12 @@ public sealed class TicketProject
 
     /// <summary>
     /// Кто нажимает кнопку. По умолчанию — ревьюверы; Close — любой, если у проекта нет ревьюверов (кнопок подтикетов), как было всегда;
-    /// позвать ревьюверов — любой. Выдачу ролей и отказ «любому» не доверить ни при каких настройках.
+    /// позвать ревьюверов — любой. Выдачу ролей и отказ «любому» не доверить ни при каких настройках, заявителю — только Close и «позвать».
     /// </summary>
     public string PressedBy(string kind)
     {
         var who = ButtonOf(kind).Who ?? (kind == TicketButton.Ping || (kind == TicketButton.Close && Recipients.Count == 0) ? TicketButton.Anyone : TicketButton.Reviewers);
+        if (who is TicketButton.Applicant or TicketButton.ApplicantStaff && !TicketButton.ForApplicant.Contains(kind)) return TicketButton.Reviewers;
         return who == TicketButton.Anyone && (kind == TicketButton.Deny || (kind == TicketButton.Approve && MemberRoleIds.Count > 0)) ? TicketButton.Reviewers : who;
     }
 }
@@ -100,6 +101,12 @@ public sealed class TicketButton
     /// <summary>Ревьюверы и руководство проекта.</summary>
     public const string Staff = "staff";
     public const string Anyone = "anyone";
+    /// <summary>Только заявитель (и администраторы, как для любой кнопки).</summary>
+    public const string Applicant = "applicant";
+    /// <summary>Заявитель, ревьюверы и руководство: все, кроме наблюдателей.</summary>
+    public const string ApplicantStaff = "applicant-staff";
+    /// <summary>Кнопки, которые можно доверить заявителю: иначе он одобрит сам себя.</summary>
+    public static readonly string[] ForApplicant = [Close, Ping];
 
     public string Kind { get; set; } = "";
     public bool Enabled { get; set; } = true;
@@ -108,7 +115,7 @@ public sealed class TicketButton
     public string? Emoji { get; set; }
     /// <summary>Blurple / Grey / Green / Red. null — по умолчанию.</summary>
     public string? Color { get; set; }
-    /// <summary>Кто может нажать: Reviewers / Staff / Anyone. null — по умолчанию (TicketProject.PressedBy).</summary>
+    /// <summary>Кто может нажать: Reviewers / Staff / Anyone / Applicant / ApplicantStaff. null — по умолчанию (TicketProject.PressedBy).</summary>
     public string? Who { get; set; }
     /// <summary>true — тикет становится неактивным (скрыт, вернётся при новом открытии); false — каналы удаляются.</summary>
     public bool ToInactive { get; set; }
