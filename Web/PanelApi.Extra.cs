@@ -1007,6 +1007,7 @@ public static partial class PanelApi
         ("PUT", "/channel-names/presets/{presetId}", "channelnames", "Edited a channel names preset"),
         ("DELETE", "/channel-names/presets/{presetId}", "channelnames", "Deleted a channel names preset"),
         ("POST", "/channel-names/presets/{presetId}/apply", "channelnames", "Applied a channel names preset"),
+        ("POST", "/channel-names/snapshots/{snapshotId}/restore", "channelnames", "Put channel names back from a snapshot"),
         ("POST", "/channel-names/undo", "channelnames", "Put the previous channel names back"),
         ("POST", "/channel-names/new-channels", "channelnames", "Added new channels to the channel names"),
         ("PUT", "/channel-names/auto", "channelnames", "Changed switching channel names by date"),

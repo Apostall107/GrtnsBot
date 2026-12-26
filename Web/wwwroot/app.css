@@ -3290,7 +3290,7 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
 
 /* ---------- Channel names ---------- */
 .names-status { gap: 12px; margin-bottom: 8px; }
-.names-status .btn { margin-left: auto; }
+.names-back { margin-left: auto; }
 .names-note { margin-bottom: 10px; color: var(--text-secondary); }
 .names-note.error-text { color: var(--danger); }
 .names-period { margin-bottom: 14px; }
@@ -3313,9 +3313,11 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
 .names-row.off > :not(input[type=checkbox]), .names-group.off .names-rows, .names-group.off > summary b { opacity: .45; }
 .names-changes { display: flex; flex-direction: column; gap: 4px; }
 .names-change { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 16px; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); overflow-wrap: anywhere; }
+.names-snapshot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); }
+.names-snapshot .btn { flex: none; width: auto; }
 .names-from { color: var(--text-secondary); }
 @media (max-width: 640px) {
   .names-row { grid-template-columns: auto minmax(0, 1fr); padding-bottom: 6px; }
   .names-row > input:not([type=checkbox]) { grid-column: 1 / -1; }
-  .names-status .btn { margin-left: 0; }
+  .names-back { margin-left: 0; }
 }

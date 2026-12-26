@@ -9313,7 +9313,8 @@ async function pageChannelNames(main) {
       h("div", { class: "row names-status" },
         h("div", {}, data.activeId ? ["Last applied: ", h("b", {}, nameOf(data.activeId))] : "No preset has been applied yet"),
         data.queue.length ? h("span", { class: "badge wait" }, `Renaming, ${data.queue.length} left`) : null,
-        data.undo ? undo : null),
+        h("div", { class: "row names-back" }, data.undo ? undo : null,
+          data.snapshots.length ? h("button", { class: "btn secondary", onclick: () => namesSnapshotsDialog(data.snapshots) }, icon("archive", 14), `Snapshots (${data.snapshots.length})`) : null)),
       waiting.length ? h("div", { class: "small names-note" },
         `Discord lets a channel be renamed about twice in 10 minutes. Waiting: ${waiting.length}, the next one at ${new Date(Math.min(...waiting.map(q => q.at))).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`) : null,
       data.failed.length ? h("div", { class: "small error-text names-note" }, data.failed.map(f => h("div", {}, `${f.name}: ${f.error}`))) : null,
@@ -9357,29 +9358,29 @@ async function pageChannelNames(main) {
   const KIND = { category: "folder", voice: "volume-2", text: "hash" };
   const channelRow = c => {
     const saved = preset.channels[c.id] || { name: null, on: true };
-    const on = h("input", { type: "checkbox", checked: saved.on, "aria-label": `Rename ${c.name}` });
+    const on = h("input", { type: "checkbox", checked: saved.on, "aria-label": preset.isDefault ? `${c.name}: on in new presets` : `Rename ${c.name}` });
     const input = h("input", { maxlength: "100", value: saved.name || "", placeholder: "don't change", "aria-label": `Name for ${c.name}` });
     const row = h("div", { class: "names-row" }, on,
       h("div", { class: "names-current" }, icon(KIND[c.kind], 14), h("span", { "data-current": c.id, title: c.name }, c.name),
         c.canRename ? null : h("span", { class: "names-warn", title: "The bot can't rename it: it needs View Channel and Manage Channels here (and Connect for a voice channel)" }, icon("triangle-alert", 14))),
       input);
-    const sync = () => row.classList.toggle("off", !on.checked);
+    const sync = () => row.classList.toggle("off", !preset.isDefault && !on.checked);
     on.addEventListener("change", sync);
     sync();
     rows.push({ id: c.id, on, input });
     return row;
   };
   const groupBlock = g => {
-    const on = h("input", { type: "checkbox", checked: !preset.offGroups.includes(g.id), "aria-label": `Rename the group ${g.name || "without a category"}` });
+    const on = h("input", { type: "checkbox", checked: !preset.offGroups.includes(g.id), "aria-label": `${preset.isDefault ? "On in new presets: the" : "Rename the"} group ${g.name || "without a category"}` });
     const count = h("span", { class: "muted small" }), mine = rows.length;
     const body = h("div", { class: "names-rows" }, g.channels.map(channelRow));
     const own = rows.slice(mine);
     const el = h("details", { class: "names-group", open: namesOpened.has(g.id) },
       h("summary", {}, icon("chevron-right", 16, "names-arrow"), on, h("b", {}, g.name || "Without a category"), count), body);
     const sync = () => {
-      const n = own.filter(r => r.on.checked && r.input.value.trim()).length;
-      count.textContent = on.checked ? `${n} of ${own.length} named` : "group is off";
-      el.classList.toggle("off", !on.checked);
+      const n = own.filter(r => r.on.checked && (preset.isDefault || r.input.value.trim())).length;
+      count.textContent = !on.checked ? (preset.isDefault ? "off" : "group is off") : `${n} of ${own.length} ${preset.isDefault ? "on" : "named"}`;
+      el.classList.toggle("off", !preset.isDefault && !on.checked);
     };
     on.addEventListener("click", e => e.stopPropagation());
     el.addEventListener("input", sync);
@@ -9410,21 +9411,7 @@ async function pageChannelNames(main) {
     if (pendingCheck().length && !await editor.save()) return;
     const changes = await act(apply, () => gApi("GET", `/channel-names/presets/${preset.id}/preview`));
     if (!changes) return;
-    if (!changes.length) return toast("All channels already have these names.");
-    const d = dialog();
-    const ok = h("button", { class: "btn" }, `Rename (${changes.length})`);
-    ok.addEventListener("click", async () => {
-      if (await act(ok, () => gApi("POST", `/channel-names/presets/${preset.id}/apply`), "Renaming has started.") !== undefined) { d.close(); refresh(); }
-    });
-    const locked = changes.filter(c => !c.canRename).length;
-    d.classList.add("wide");
-    d.replaceChildren(h("h2", {}, `Apply “${title.value.trim()}”?`),
-      ...(locked ? [h("div", { class: "small names-note error-text" }, `The bot has no permission to rename ${locked} of them (marked below).`)] : []),
-      h("div", { class: "pick-list names-changes" }, changes.map(c => h("div", { class: "names-change" },
-        h("span", { class: "names-from" }, c.from), icon("arrow-right", 14), h("b", {}, c.to), c.canRename ? null : h("span", { class: "names-warn" }, icon("triangle-alert", 14))))),
-      h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
-    d.onclose = () => d.classList.remove("wide");
-    d.showModal();
+    namesChangesDialog(`Apply “${title.value.trim()}”?`, changes, `/channel-names/presets/${preset.id}/apply`);
   });
 
   const del = preset.isDefault ? null : h("button", { class: "btn ghost" }, icon("trash-2", 14), "Delete preset");
@@ -9444,13 +9431,55 @@ async function pageChannelNames(main) {
 
   const card = h("div", { class: "card no-hints" },
     preset.isDefault
-      ? h("div", { class: "names-note" }, "The usual names of the server, collected when this page was first opened. When switching by date is on, they come back after every period.")
+      ? [h("div", { class: "names-note" }, "The usual names of the server, collected when this page was first opened. When switching by date is on, they come back after every period."),
+        h("div", { class: "names-note" }, "The switches here choose which channels and groups are on in a new preset. Going back to Default restores all names, whatever the switches say.")]
       : [h("div", { class: "field" }, h("label", {}, "Preset name"), title), scheduled.el, period],
     blocks,
     h("div", { class: "row names-actions" }, apply, save, fresh, del));
   editorBox.replaceChildren(tabs, card);
   editor.attach(card);
   drawStatus();
+}
+
+/** "Old name → new name" and a button that starts the renaming. */
+function namesChangesDialog(heading, changes, path) {
+  if (!changes.length) return toast("All channels already have these names.");
+  const d = dialog();
+  const ok = h("button", { class: "btn" }, `Rename (${changes.length})`);
+  ok.addEventListener("click", async () => {
+    if (await act(ok, () => gApi("POST", path), "Renaming has started.") !== undefined) { d.close(); refresh(); }
+  });
+  const locked = changes.filter(c => !c.canRename).length;
+  d.classList.add("wide");
+  d.replaceChildren(h("h2", {}, heading),
+    ...(locked ? [h("div", { class: "small names-note error-text" }, `The bot has no permission to rename ${locked} of them (marked below).`)] : []),
+    h("div", { class: "pick-list names-changes" }, changes.map(c => h("div", { class: "names-change" },
+      h("span", { class: "names-from" }, c.from), icon("arrow-right", 14), h("b", {}, c.to), c.canRename ? null : h("span", { class: "names-warn" }, icon("triangle-alert", 14))))),
+    h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
+  d.onclose = () => d.classList.remove("wide");
+  d.showModal();
+}
+
+/** Names kept before every change: choose one to go back to. */
+function namesSnapshotsDialog(snapshots) {
+  const d = dialog();
+  d.classList.add("wide");
+  d.replaceChildren(h("h2", {}, "Snapshots"),
+    h("div", { class: "small names-note" }, "The bot keeps the names of all channels before every change, by hand or by date. The last 10 are kept."),
+    h("div", { class: "pick-list names-changes" }, snapshots.map(s => {
+      const btn = h("button", { class: "btn secondary sm" }, icon("undo-2", 14), "Put back");
+      btn.addEventListener("click", async () => {
+        const changes = await act(btn, () => gApi("GET", `/channel-names/snapshots/${s.id}/preview`));
+        if (!changes) return;
+        if (changes.length) await new Promise(r => { d.addEventListener("close", r, { once: true }); d.close(); }); // the same window is used again
+        namesChangesDialog(`Put back the names from ${fmtDate(s.at)}?`, changes, `/channel-names/snapshots/${s.id}/restore`);
+      });
+      return h("div", { class: "names-snapshot" }, h("div", {}, h("b", {}, fmtDate(s.at)),
+        h("div", { class: "muted small" }, s.before === "names put back" ? "before names were put back" : `before “${s.before}”`, ` · ${s.channels} channels`)), btn);
+    })),
+    h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Close")));
+  d.onclose = () => d.classList.remove("wide");
+  d.showModal();
 }
 
 /** Day and month without a year: [element, () => "MM-dd"]. */
@@ -10338,6 +10367,8 @@ const HELP = {
     panel: [["Using it", [
       "**New preset** → fill in names → **Preview and apply**. An empty field means the channel isn't renamed.",
       "The switch of a channel or a whole group turns it off for this preset. Turning a group off keeps the switches inside it.",
+      "In **Default** the switches choose which channels and groups are on in a new preset. Going back to Default restores all names. Presets made earlier don't change.",
+      "**Snapshots** keeps all names before every change, the last 10. Any of them can be put back.",
       "**Add new channels** appears when the server has channels the presets don't know. Saved names are not changed.",
       "Names changed in an applied preset reach Discord after **Preview and apply**."
     ]]]

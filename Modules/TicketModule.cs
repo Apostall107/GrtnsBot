@@ -529,21 +529,6 @@ public sealed class TicketModule(TicketStore store, BotOwner botOwner, PanelServ
         return Context.Interaction.ChannelId == ticket.TextChannelId ? ticket : null;
     }
 
-    /// <summary>Удаляет только канал, созданный для этого тикета, и только на этом сервере.</summary>
-    private async Task DeleteTicketChannelAsync(Ticket ticket, ulong channelId)
-    {
-        if (channelId != ticket.TextChannelId && channelId != ticket.VoiceChannelId) return;
-        try
-        {
-            var channel = Context.Guild.GetChannel(channelId);
-            if (channel is not null && channel.Guild.Id == ticket.GuildId) await channel.DeleteAsync();
-        }
-        catch (Discord.Net.HttpException)
-        {
-            // канал уже удалён
-        }
-    }
-
     private async Task<IMessageChannel?> GetChannelAsync(ulong channelId)
     {
         if (Context.Client.GetChannel(channelId) is IMessageChannel cached) return cached;

@@ -1744,18 +1744,6 @@ public static partial class PanelApi
         }
         return Results.Ok();
     }
-
-    private static async Task DeleteChannelAsync(SocketGuild? guild, ulong channelId)
-    {
-        try
-        {
-            if (guild?.GetChannel(channelId) is { } channel) await channel.DeleteAsync();
-        }
-        catch (Discord.Net.HttpException)
-        {
-            // уже удалён или нет прав
-        }
-    }
 }
 
 public sealed record StickyBody(bool Sticky);

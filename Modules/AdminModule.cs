@@ -1078,19 +1078,6 @@ public sealed class AdminModule(
             return null;
         }
     }
-
-    /// <summary>Удаляет канал этого сервера (используется только для каналов тикета).</summary>
-    private async Task DeleteGuildChannelAsync(ulong channelId)
-    {
-        try
-        {
-            if (Context.Guild.GetChannel(channelId) is { } channel) await channel.DeleteAsync();
-        }
-        catch (Discord.Net.HttpException)
-        {
-            // уже удалён
-        }
-    }
 }
 
 public sealed class AdminActivityModal : IModal
