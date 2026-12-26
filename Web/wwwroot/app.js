@@ -1563,6 +1563,7 @@ const allTabs = [
   ["announce", "megaphone", "Announcements", "announce", "Posts & channels"],
   ["content", "layout-template", "Panels & posts", "content", "Posts & channels"],
   ["media", "image", "Media library", "media", "Posts & channels"],
+  ["channelnames", "hash", "Channel names", "channelnames", "Posts & channels"],
   ["overview", "layout-dashboard", "Dashboard", "admin", "Administration"],
   ["log", "scroll-text", "Log", "log", "Administration"],
   ["settings", "settings", "Settings", "settings", "Administration"],
@@ -1583,8 +1584,8 @@ const can = perm => {
 };
 const MEMBER_TABS = ["home", "play", "chars", "achievements"];
 const visibleTabs = () => allTabs.filter(t => can(t[3]));
-const PERM_LABELS = { lfg: "LFG", guild: "Guild", tickets: "Tickets", voice: "Temp Voice", welcome: "Welcome", roles: "Role panels", texts: "Panel texts", posts: "Posts", announce: "Announcements", pages: "Channel pages", media: "Media library", birthdays: "Birthdays", log: "Log", settings: "Settings" };
-const PERM_ICONS = { lfg: "swords", guild: "calendar", tickets: "ticket", voice: "headphones", welcome: "door-open", roles: "user-plus", texts: "file-pen-line", posts: "pin", announce: "megaphone", pages: "layers", birthdays: "cake", log: "scroll-text", settings: "settings" };
+const PERM_LABELS = { lfg: "LFG", guild: "Guild", tickets: "Tickets", voice: "Temp Voice", welcome: "Welcome", roles: "Role panels", texts: "Panel texts", posts: "Posts", announce: "Announcements", pages: "Channel pages", media: "Media library", channelnames: "Channel names", birthdays: "Birthdays", log: "Log", settings: "Settings" };
+const PERM_ICONS = { lfg: "swords", guild: "calendar", tickets: "ticket", voice: "headphones", welcome: "door-open", roles: "user-plus", texts: "file-pen-line", posts: "pin", announce: "megaphone", pages: "layers", channelnames: "hash", birthdays: "cake", log: "scroll-text", settings: "settings" };
 
 function renderLogin(message) {
   if (shipPage) return window.top.location.replace("/");   // Discord's login does not open inside the ship
@@ -3249,7 +3250,7 @@ function renderShell() {
   // ----- Sidebar: sections, Lucide icons, active route; collapses to icons on desktop, drawer on mobile
   const layout = h("div", { class: `layout${collapsed ? " collapsed" : ""}` });
   const closeDrawer = () => layout.classList.remove("drawer-open");
-  const NAV_TONES = { voicenow: "teal", birthdays: "pink", pages: "blue", home: "violet", play: "violet", chars: "cyan", schedule: "teal", roster: "green", lfg: "violet", guild: "teal", tickets: "amber", voice: "teal", welcome: "pink", roles: "green", content: "blue",
+  const NAV_TONES = { voicenow: "teal", birthdays: "pink", pages: "blue", channelnames: "cyan", home: "violet", play: "violet", chars: "cyan", schedule: "teal", roster: "green", lfg: "violet", guild: "teal", tickets: "amber", voice: "teal", welcome: "pink", roles: "green", content: "blue",
     announce: "pink", overview: "green", log: "blue", settings: "cyan", access: "amber" };
   const navButton = ([key, ic, label]) => h("button", {
     // Tooltip only when the menu is collapsed to icons (labels are visible otherwise)
@@ -3366,7 +3367,7 @@ function renderShell() {
   if (!state.guildId) { main.append(empty("No servers available for your account.")); return; }
   if (!visibleTabs().length) { main.append(empty("You have no sections on this server. Ask an admin for the member role.")); return; }
   siteTrack(MEMBER_TABS.includes(state.tab) ? "tab" : "visit", state.tab);
-  const page = { home: pageHome, content: pageContent, play: pagePlay, chars: pageChars, overview: pageOverview, lfg: pageLfg, guild: pageGuild, schedule: pageSchedule, roster: pageMemberRoster, tickets: pageTickets, voice: pageVoice, welcome: pageWelcome, roles: pageRoles, texts: pageTexts, posts: pagePosts, announce: pageAnnounce, log: pageLog, settings: pageSettings, access: pageAccess, voicenow: pageVoiceNow, birthdays: pageBirthdays, pages: pageChannelPages, media: pageMedia, mascot: pageMascot, achievements: pageAchievements, armoryauto: pageArmoryAuto }[state.tab];
+  const page = { home: pageHome, content: pageContent, play: pagePlay, chars: pageChars, overview: pageOverview, lfg: pageLfg, guild: pageGuild, schedule: pageSchedule, roster: pageMemberRoster, tickets: pageTickets, voice: pageVoice, welcome: pageWelcome, roles: pageRoles, texts: pageTexts, posts: pagePosts, announce: pageAnnounce, log: pageLog, settings: pageSettings, access: pageAccess, voicenow: pageVoiceNow, birthdays: pageBirthdays, pages: pageChannelPages, media: pageMedia, channelnames: pageChannelNames, mascot: pageMascot, achievements: pageAchievements, armoryauto: pageArmoryAuto }[state.tab];
   page(main);
   addGuideButton(main, state.tab);
   decorateHeading(main);
@@ -7910,7 +7911,7 @@ async function loadMessages(channels, body, reload) {
 
 // ================= Log =================
 
-const MODULE_LABELS = { lfg: "📣 LFG", tickets: "🎫 Tickets", voice: "🔊 Voice", texts: "📝 Texts", posts: "📌 Posts",
+const MODULE_LABELS = { lfg: "📣 LFG", tickets: "🎫 Tickets", voice: "🔊 Voice", texts: "📝 Texts", posts: "📌 Posts", channelnames: "#️⃣ Channel names",
   access: "🔑 Access", settings: "⚙️ Settings", safety: "🛡️ Safety" };
 const SOURCE_LABELS = { web: "🌐 site", discord: "💬 Discord", system: "🤖 bot" };
 
@@ -9259,6 +9260,208 @@ async function pageVoiceNow(main) {
   setTimeout(tick, 10000);
 }
 
+// ================= Channel names: presets of channel names, applied at once or by date =================
+
+const namesOpened = new Set(); // groups left open while the page is redrawn
+
+async function pageChannelNames(main) {
+  main.append(h("div", { class: "card-head" }, h("h1", {}, "Channel names")));
+  main.append(h("p", { class: "muted small" },
+    "A preset is a set of channel names, for example “Winter”. Apply it and the bot renames all its channels. Channels created by the bot (temporary rooms, “Create room”, tickets, group voice rooms, the media library) are not listed here and are never renamed."));
+  const statusBox = h("div", {}, h("div", { class: "card" }, skeletonLines(2)));
+  const editorBox = h("div", {}, h("div", { class: "card" }, skeletonLines(6)));
+  main.append(statusBox, editorBox);
+
+  let data;
+  const read = () => gApi("GET", "/channel-names");
+  try { data = await read(); }
+  catch (e) { statusBox.replaceChildren(); editorBox.replaceChildren(errorState(e.message)); return; }
+  const preset = data.presets.find(p => p.id === store.get("gb.namesPreset")) || data.presets.find(p => p.id === data.activeId) || data.presets[0];
+  const nameOf = id => (data.presets.find(p => p.id === id) || {}).name;
+  const open = id => { store.set("gb.namesPreset", id); renderShell(); };
+
+  // While names are being changed only the status and the current names are redrawn, the editor stays as it is
+  let timer = 0;
+  const follow = () => {
+    clearTimeout(timer);
+    if (!data.queue.length) return;
+    timer = setTimeout(async () => {
+      if (!statusBox.isConnected) return;
+      try { data = await read(); } catch { /* the next try */ }
+      drawStatus();
+    }, data.queue.every(q => q.at) ? 15000 : 2000);
+  };
+
+  function drawStatus() {
+    for (const c of data.groups.flatMap(g => g.channels)) {
+      const el = editorBox.querySelector(`[data-current="${c.id}"]`);
+      if (el && el.textContent !== c.name) el.textContent = el.title = c.name;
+    }
+    const waiting = data.queue.filter(q => q.at);
+    const undo = h("button", { class: "btn secondary" }, icon("undo-2", 14), `Put the previous names back (${data.undo})`);
+    undo.addEventListener("click", async () => {
+      if (!await confirmDialog("Put the previous names back?", `Channels to rename: ${data.undo}. They get the names they had before the last change.`, "Put back", false)) return;
+      if (await act(undo, () => gApi("POST", "/channel-names/undo"), "The previous names are coming back.") !== undefined) { data = await read(); drawStatus(); }
+    });
+    const auto = toggle(data.autoSwitch, "Switch presets by date", async () => {
+      const on = auto.cb.checked;
+      if (on && !await confirmDialog("Switch presets by date?", `Today's preset is “${nameOf(data.byDateId)}”. Its names are applied right away, and the bot will switch presets on its own from now on.`, "Turn on", false)) { auto.cb.checked = false; return; }
+      if (await act(auto.cb, () => gApi("PUT", "/channel-names/auto", { on }), on ? "Switching by date is on." : "Switching by date is off.") === undefined) { auto.cb.checked = !on; return; }
+      setTimeout(async () => { try { data = await read(); drawStatus(); } catch { /* the status stays */ } }, on ? 1500 : 0);
+    });
+    statusBox.replaceChildren(h("div", { class: "card" },
+      h("div", { class: "row names-status" },
+        h("div", {}, data.activeId ? ["Last applied: ", h("b", {}, nameOf(data.activeId))] : "No preset has been applied yet"),
+        data.queue.length ? h("span", { class: "badge wait" }, `Renaming, ${data.queue.length} left`) : null,
+        data.undo ? undo : null),
+      waiting.length ? h("div", { class: "small names-note" },
+        `Discord lets a channel be renamed about twice in 10 minutes. Waiting: ${waiting.length}, the next one at ${new Date(Math.min(...waiting.map(q => q.at))).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`) : null,
+      data.failed.length ? h("div", { class: "small error-text names-note" }, data.failed.map(f => h("div", {}, `${f.name}: ${f.error}`))) : null,
+      auto.el,
+      data.autoSwitch ? h("div", { class: "small names-note" }, `Today's preset by date: ${nameOf(data.byDateId)}. Days are counted in the ${data.zone} time zone.`) : null));
+    follow();
+  }
+
+  function newPresetDialog() {
+    const d = dialog();
+    const name = h("input", { maxlength: "40", placeholder: "Winter", style: "width:100%", "aria-label": "Preset name" });
+    const start = h("select", { "aria-label": "Names to start with" }, h("option", { value: "" }, "Empty: nothing is renamed until you fill it in"),
+      h("option", { value: "current" }, "The names channels have now"), data.presets.map(p => h("option", { value: p.id }, `A copy of “${p.name}”`)));
+    const ok = h("button", { class: "btn" }, "Create");
+    ok.addEventListener("click", async () => {
+      const r = await act(ok, () => gApi("POST", "/channel-names/presets", { name: name.value, start: start.value }), "Preset created.");
+      if (r) { d.close(); open(r.id); }
+    });
+    name.addEventListener("keydown", e => { if (e.key === "Enter") ok.click(); });
+    d.replaceChildren(h("h2", {}, "New preset"),
+      h("div", { class: "field" }, h("label", {}, "Name"), name),
+      h("div", { class: "field" }, h("label", {}, "Start with"), start),
+      h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
+    d.onclose = null;
+    d.showModal();
+    name.focus();
+  }
+
+  const tabs = h("div", { class: "tabs" }, data.presets.map(p => h("button", { class: `btn secondary${p === preset ? " active-tab" : ""}`,
+    onclick: async () => { if (await leavePage()) open(p.id); } }, p.scheduled ? icon("calendar", 14) : null, p.name)),
+    h("button", { class: "btn ghost", onclick: async () => { if (await leavePage()) newPresetDialog(); } }, icon("plus", 14), "New preset"));
+
+  // ----- The chosen preset -----
+  const title = h("input", { maxlength: "40", value: preset.name, "aria-label": "Preset name" });
+  const [fromBox, fromValue] = yearDayPicker(preset.from || "12-01", "First day"), [toBox, toValue] = yearDayPicker(preset.to || "02-28", "Last day");
+  const period = h("div", { class: "row names-period" }, "From", fromBox, "to", toBox, h("span", { class: "muted small" }, "both days included, every year"));
+  const scheduled = toggle(preset.scheduled, "Use on certain dates", () => { period.style.display = scheduled.cb.checked ? "" : "none"; });
+  period.style.display = preset.scheduled ? "" : "none";
+
+  const rows = [], groups = [];
+  const KIND = { category: "folder", voice: "volume-2", text: "hash" };
+  const channelRow = c => {
+    const saved = preset.channels[c.id] || { name: null, on: true };
+    const on = h("input", { type: "checkbox", checked: saved.on, "aria-label": `Rename ${c.name}` });
+    const input = h("input", { maxlength: "100", value: saved.name || "", placeholder: "don't change", "aria-label": `Name for ${c.name}` });
+    const row = h("div", { class: "names-row" }, on,
+      h("div", { class: "names-current" }, icon(KIND[c.kind], 14), h("span", { "data-current": c.id, title: c.name }, c.name),
+        c.canRename ? null : h("span", { class: "names-warn", title: "The bot can't rename it: it needs View Channel and Manage Channels here (and Connect for a voice channel)" }, icon("triangle-alert", 14))),
+      input);
+    const sync = () => row.classList.toggle("off", !on.checked);
+    on.addEventListener("change", sync);
+    sync();
+    rows.push({ id: c.id, on, input });
+    return row;
+  };
+  const groupBlock = g => {
+    const on = h("input", { type: "checkbox", checked: !preset.offGroups.includes(g.id), "aria-label": `Rename the group ${g.name || "without a category"}` });
+    const count = h("span", { class: "muted small" }), mine = rows.length;
+    const body = h("div", { class: "names-rows" }, g.channels.map(channelRow));
+    const own = rows.slice(mine);
+    const el = h("details", { class: "names-group", open: namesOpened.has(g.id) },
+      h("summary", {}, icon("chevron-right", 16, "names-arrow"), on, h("b", {}, g.name || "Without a category"), count), body);
+    const sync = () => {
+      const n = own.filter(r => r.on.checked && r.input.value.trim()).length;
+      count.textContent = on.checked ? `${n} of ${own.length} named` : "group is off";
+      el.classList.toggle("off", !on.checked);
+    };
+    on.addEventListener("click", e => e.stopPropagation());
+    el.addEventListener("input", sync);
+    el.addEventListener("change", sync);
+    el.addEventListener("toggle", () => { if (el.open) namesOpened.add(g.id); else namesOpened.delete(g.id); });
+    sync();
+    groups.push({ id: g.id, on });
+    return el;
+  };
+  if (!namesOpened.size && data.groups.length) namesOpened.add(data.groups[0].id);
+  const blocks = h("div", { class: "names-groups" }, data.groups.map(groupBlock));
+
+  const body = () => ({
+    name: title.value, scheduled: !preset.isDefault && scheduled.cb.checked, from: fromValue(), to: toValue(),
+    offGroups: [...groups.filter(g => !g.on.checked).map(g => g.id), ...preset.offGroups.filter(id => !groups.some(g => g.id === id))],
+    channels: Object.fromEntries(rows.map(r => [r.id, { name: r.input.value.trim() || null, on: r.on.checked }]))
+  });
+  const save = h("button", { class: "btn secondary" }, "💾 Save");
+  const editor = track(preset.name, body, async () => {
+    const ok = await act(save, async () => { await gApi("PUT", `/channel-names/presets/${preset.id}`, body()); return true; }, "Preset saved.");
+    if (ok) refresh();
+    return ok;
+  });
+  save.addEventListener("click", editor.save);
+
+  const apply = h("button", { class: "btn" }, icon("check", 14), "Preview and apply");
+  apply.addEventListener("click", async () => {
+    if (pendingCheck().length && !await editor.save()) return;
+    const changes = await act(apply, () => gApi("GET", `/channel-names/presets/${preset.id}/preview`));
+    if (!changes) return;
+    if (!changes.length) return toast("All channels already have these names.");
+    const d = dialog();
+    const ok = h("button", { class: "btn" }, `Rename (${changes.length})`);
+    ok.addEventListener("click", async () => {
+      if (await act(ok, () => gApi("POST", `/channel-names/presets/${preset.id}/apply`), "Renaming has started.") !== undefined) { d.close(); refresh(); }
+    });
+    const locked = changes.filter(c => !c.canRename).length;
+    d.classList.add("wide");
+    d.replaceChildren(h("h2", {}, `Apply “${title.value.trim()}”?`),
+      ...(locked ? [h("div", { class: "small names-note error-text" }, `The bot has no permission to rename ${locked} of them (marked below).`)] : []),
+      h("div", { class: "pick-list names-changes" }, changes.map(c => h("div", { class: "names-change" },
+        h("span", { class: "names-from" }, c.from), icon("arrow-right", 14), h("b", {}, c.to), c.canRename ? null : h("span", { class: "names-warn" }, icon("triangle-alert", 14))))),
+      h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
+    d.onclose = () => d.classList.remove("wide");
+    d.showModal();
+  });
+
+  const del = preset.isDefault ? null : h("button", { class: "btn ghost" }, icon("trash-2", 14), "Delete preset");
+  if (del) del.addEventListener("click", async () => {
+    if (!await confirmDialog(`Delete “${preset.name}”?`, "The preset is deleted. Channels keep the names they have now.", "Delete")) return;
+    if (await act(del, () => gApi("DELETE", `/channel-names/presets/${preset.id}`), "Preset deleted.") !== undefined) { editor.rebase(); open(""); }
+  });
+  const fresh = data.newChannels.length ? h("button", { class: "btn secondary" }, icon("plus", 14), `Add new channels (${data.newChannels.length})`) : null;
+  if (fresh) {
+    fresh.title = data.newChannels.join(", ");
+    fresh.addEventListener("click", async () => {
+      if (!await leavePage()) return;
+      const r = await act(fresh, () => gApi("POST", "/channel-names/new-channels"), "New channels added. Saved names are not changed.");
+      if (r) renderShell();
+    });
+  }
+
+  const card = h("div", { class: "card no-hints" },
+    preset.isDefault
+      ? h("div", { class: "names-note" }, "The usual names of the server, collected when this page was first opened. When switching by date is on, they come back after every period.")
+      : [h("div", { class: "field" }, h("label", {}, "Preset name"), title), scheduled.el, period],
+    blocks,
+    h("div", { class: "row names-actions" }, apply, save, fresh, del));
+  editorBox.replaceChildren(tabs, card);
+  editor.attach(card);
+  drawStatus();
+}
+
+/** Day and month without a year: [element, () => "MM-dd"]. */
+function yearDayPicker(value, label) {
+  const [m, d] = value.split("-").map(Number);
+  const day = h("select", { "aria-label": `${label}: day` }, Array.from({ length: 31 }, (_, i) => h("option", { value: pad2(i + 1) }, i + 1)));
+  const month = h("select", { "aria-label": `${label}: month` }, MONTHS.map((n, i) => h("option", { value: pad2(i + 1) }, n)));
+  day.value = pad2(d); month.value = pad2(m);
+  return [h("span", { class: "row names-day" }, day, month), () => `${month.value}-${day.value}`];
+}
+
 // ================= Birthdays =================
 
 /** Member birthdays: on someone's day the bot gives a role (if they have the member role) and removes it next day. */
@@ -10119,6 +10322,26 @@ async function pageAccess(main) {
 // Each guide: features / discord / panel → list of sections [title, [lines]]. `code` and **bold** are formatted.
 
 const HELP = {
+  channelnames: {
+    title: "Channel names",
+    features: [["What it can do", [
+      "A preset keeps names for channels and categories, for example **Winter**. One click renames them all.",
+      "**Default** keeps the usual names. It is collected when the page is first opened.",
+      "Channels created by the bot are never touched: temporary rooms, “Create room”, tickets, group voice rooms and the media library.",
+      "The bot can switch presets by date, every year. After a period the Default names come back."
+    ]]],
+    discord: [["In Discord", [
+      "The bot needs **Manage Channels** in these categories (and Connect for voice channels).",
+      "A channel can be renamed about twice in 10 minutes. The rest waits in a queue and continues on its own.",
+      "Discord writes names of text channels in lowercase with dashes instead of spaces."
+    ]]],
+    panel: [["Using it", [
+      "**New preset** → fill in names → **Preview and apply**. An empty field means the channel isn't renamed.",
+      "The switch of a channel or a whole group turns it off for this preset. Turning a group off keeps the switches inside it.",
+      "**Add new channels** appears when the server has channels the presets don't know. Saved names are not changed.",
+      "Names changed in an applied preset reach Discord after **Preview and apply**."
+    ]]]
+  },
   home: {
     title: "Home",
     features: [["What you see here", [

@@ -111,6 +111,7 @@ public static partial class PanelApi
         MapCharacterTransfer(guild.MapGroup("/characters-transfer").AddEndpointFilter(Require(PanelPermissions.Access)));
         MapBirthdays(guild.MapGroup("/birthdays").AddEndpointFilter(Require(PanelPermissions.Birthdays)));
         MapPages(guild.MapGroup("/pages").AddEndpointFilter(Require(PanelPermissions.Pages)));
+        MapChannelNames(guild.MapGroup("/channel-names").AddEndpointFilter(Require(PanelPermissions.ChannelNames)));
         // Медиатека нужна всем, кто пишет посты: объявления, страницы, панели ролей, приветствие
         MapMedia(guild.MapGroup("/media").AddEndpointFilter(RequireAny(PanelPermissions.Media, PanelPermissions.Announce,
             PanelPermissions.Pages, PanelPermissions.Roles, PanelPermissions.Welcome, PanelPermissions.Posts, PanelPermissions.Birthdays)));
