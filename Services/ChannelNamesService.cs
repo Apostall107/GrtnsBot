@@ -36,7 +36,8 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             .Append(prefs.Get(guild.Id).MediaChannelId ?? 0)
             .ToHashSet();
         return guild.Channels
-            .Where(c => c is not SocketThreadChannel && !own.Contains(c.Id) && !(c is SocketCategoryChannel && IsTicketCategory(c.Name)))
+            // Канал незнакомого Discord.Net типа — просто SocketGuildChannel: расчёт прав для него падает с «Unknown channel type»
+            .Where(c => c is SocketCategoryChannel or INestedChannel and not SocketThreadChannel && !own.Contains(c.Id) && !(c is SocketCategoryChannel && IsTicketCategory(c.Name)))
             .OrderBy(c => c.Position).ThenBy(c => c.Id)
             .ToList();
     }
