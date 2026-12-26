@@ -1003,6 +1003,13 @@ public static partial class PanelApi
         ("POST", "/birthdays/panel/post", "birthdays", "Posted the birthday panel"),
         ("DELETE", "/birthdays/panel", "birthdays", "Removed the birthday panel"),
         ("POST", "/roles/panels/{id}/sync", "roles", "Synced role panel reactions"),
+        ("POST", "/channel-names/presets", "channelnames", "Created a channel names preset"),
+        ("PUT", "/channel-names/presets/{presetId}", "channelnames", "Edited a channel names preset"),
+        ("DELETE", "/channel-names/presets/{presetId}", "channelnames", "Deleted a channel names preset"),
+        ("POST", "/channel-names/presets/{presetId}/apply", "channelnames", "Applied a channel names preset"),
+        ("POST", "/channel-names/undo", "channelnames", "Put the previous channel names back"),
+        ("POST", "/channel-names/new-channels", "channelnames", "Added new channels to the channel names"),
+        ("PUT", "/channel-names/auto", "channelnames", "Changed switching channel names by date"),
         ("PUT", "/media/channel", "media", "Set the media library channel"),
         ("POST", "/media/upload", "media", "Uploaded an image to the media library"),
         ("POST", "/media/url", "media", "Added an image by link to the media library"),
@@ -1126,6 +1133,9 @@ public static partial class PanelApi
                     break;
                 case "key" when services.GetRequiredService<TicketStore>().FindProject(guildId, text) is { } p:
                     parts.Add($"project: {p.Name}");
+                    break;
+                case "presetId" when services.GetRequiredService<ChannelNamesStore>().Get(guildId).Find(text) is { } preset:
+                    parts.Add($"preset: {preset.Name}");
                     break;
                 case "id" when services.GetRequiredService<RecurringLfgStore>().Find(text) is { } r:
                     parts.Add($"schedule: {r.ActivityName}");
