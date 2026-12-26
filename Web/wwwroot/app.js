@@ -9375,7 +9375,7 @@ async function pageChannelNames(main) {
     const count = h("span", { class: "muted small" }), mine = rows.length;
     const body = h("div", { class: "names-rows" }, g.channels.map(channelRow));
     const own = rows.slice(mine);
-    const el = h("details", { class: "names-group", open: namesOpened.has(g.id) },
+    const el = h("details", { class: "names-group", open: on.checked && namesOpened.has(g.id) },
       h("summary", {}, icon("chevron-right", 16, "names-arrow"), on, h("b", {}, g.name || "Without a category"), count), body);
     const sync = () => {
       const n = own.filter(r => r.on.checked && (preset.isDefault || r.input.value.trim())).length;
@@ -9383,15 +9383,21 @@ async function pageChannelNames(main) {
       el.classList.toggle("off", !preset.isDefault && !on.checked);
     };
     on.addEventListener("click", e => e.stopPropagation());
+    on.addEventListener("change", () => { el.open = on.checked; placeGroups(); on.focus(); });
+    el.querySelector("summary").addEventListener("click", e => { if (!on.checked) e.preventDefault(); }); // a group that is off stays closed
     el.addEventListener("input", sync);
     el.addEventListener("change", sync);
     el.addEventListener("toggle", () => { if (el.open) namesOpened.add(g.id); else namesOpened.delete(g.id); });
     sync();
-    groups.push({ id: g.id, on });
-    return el;
+    groups.push({ id: g.id, on, el });
   };
-  if (!namesOpened.size && data.groups.length) namesOpened.add(data.groups[0].id);
-  const blocks = h("div", { class: "names-groups" }, data.groups.map(groupBlock));
+  // Groups that are on come first, the rest are below; inside both parts the order is the one Discord has
+  const blocks = h("div", { class: "names-groups" });
+  const placeGroups = () => blocks.replaceChildren(...groups.filter(g => g.on.checked).map(g => g.el), ...groups.filter(g => !g.on.checked).map(g => g.el));
+  const firstOn = data.groups.find(g => !preset.offGroups.includes(g.id));
+  if (!namesOpened.size && firstOn) namesOpened.add(firstOn.id);
+  data.groups.forEach(groupBlock);
+  placeGroups();
 
   const body = () => ({
     name: title.value, scheduled: !preset.isDefault && scheduled.cb.checked, from: fromValue(), to: toValue(),
@@ -10366,7 +10372,7 @@ const HELP = {
     ]]],
     panel: [["Using it", [
       "**New preset** → fill in names → **Preview and apply**. An empty field means the channel isn't renamed.",
-      "The switch of a channel or a whole group turns it off for this preset. Turning a group off keeps the switches inside it.",
+      "The switch of a channel or a whole group turns it off for this preset. Turning a group off closes it and moves it down the page, the switches inside it are kept.",
       "In **Default** the switches choose which channels and groups are on in a new preset. Going back to Default restores all names. Presets made earlier don't change.",
       "**Snapshots** keeps all names before every change, the last 10. Any of them can be put back.",
       "**Add new channels** appears when the server has channels the presets don't know. Saved names are not changed.",

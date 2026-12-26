@@ -3302,6 +3302,7 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
 .names-group > summary b { min-width: 0; overflow-wrap: anywhere; }
 .names-group > summary .muted { margin-left: auto; white-space: nowrap; }
 .names-arrow { transition: transform var(--ease); flex: none; }
+.names-group:not(:has(> summary input:checked)) .names-arrow { visibility: hidden; }
 .names-group[open] .names-arrow { transform: rotate(90deg); }
 .names-rows { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 12px; }
 .names-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: 10px; }
