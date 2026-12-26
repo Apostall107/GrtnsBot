@@ -9406,8 +9406,8 @@ async function pageChannelNames(main) {
   });
   const save = h("button", { class: "btn secondary" }, "💾 Save");
   const editor = track(preset.name, body, async () => {
-    const ok = await act(save, async () => { await gApi("PUT", `/channel-names/presets/${preset.id}`, body()); return true; }, "Preset saved.");
-    if (ok) refresh();
+    const ok = await act(save, () => namesConfirmed("PUT", `/channel-names/presets/${preset.id}`, body(), "Save"));
+    if (ok) { toast("Preset saved."); refresh(); }
     return ok;
   });
   save.addEventListener("click", editor.save);
@@ -9422,8 +9422,8 @@ async function pageChannelNames(main) {
 
   const del = preset.isDefault ? null : h("button", { class: "btn ghost" }, icon("trash-2", 14), "Delete preset");
   if (del) del.addEventListener("click", async () => {
-    if (!await confirmDialog(`Delete “${preset.name}”?`, "The preset is deleted. Channels keep the names they have now.", "Delete")) return;
-    if (await act(del, () => gApi("DELETE", `/channel-names/presets/${preset.id}`), "Preset deleted.") !== undefined) { editor.rebase(); open(""); }
+    if (!await confirmDialog(`Delete “${preset.name}”?`, "The preset is deleted. If that changes channel names, you'll see the list first.", "Delete")) return;
+    if (await act(del, () => namesConfirmed("DELETE", `/channel-names/presets/${preset.id}`, undefined, "Delete"))) { toast("Preset deleted."); editor.rebase(); open(""); }
   });
   const fresh = data.newChannels.length ? h("button", { class: "btn secondary" }, icon("plus", 14), `Add new channels (${data.newChannels.length})`) : null;
   if (fresh) {
@@ -9447,14 +9447,28 @@ async function pageChannelNames(main) {
   drawStatus();
 }
 
-/** "Old name → new name" and a button that starts the renaming. */
-function namesChangesDialog(heading, changes, path) {
+/** Shows the changes and starts the renaming only after a click on Rename. */
+async function namesChangesDialog(heading, changes, path) {
   if (!changes.length) return toast("All channels already have these names.");
+  if (!await askNames(heading, changes, "Rename")) return;
+  if (await act(null, () => gApi("POST", path), "Renaming has started.") !== undefined) refresh();
+}
+
+/** Saves or deletes a preset. When the bot would switch names by date because of it, asks first; false: the person said no, nothing is changed. */
+async function namesConfirmed(method, path, body, verb) {
+  try { await gApi(method, path, body); }
+  catch (e) {
+    if (e.status !== 409 || !e.data?.changes) throw e;
+    if (!await askNames(`${verb} and switch names to “${e.data.preset}” now?`, e.data.changes, `${verb} and rename`)) return false;
+    await gApi(method, `${path}?confirm=true`, body);
+  }
+  return true;
+}
+
+/** "Old name → new name": true only after a click on the button. */
+const askNames = (heading, changes, okLabel) => new Promise(resolve => {
   const d = dialog();
-  const ok = h("button", { class: "btn" }, `Rename (${changes.length})`);
-  ok.addEventListener("click", async () => {
-    if (await act(ok, () => gApi("POST", path), "Renaming has started.") !== undefined) { d.close(); refresh(); }
-  });
+  const ok = h("button", { class: "btn", onclick: () => { resolve(true); d.close(); } }, `${okLabel} (${changes.length})`);
   const locked = changes.filter(c => !c.canRename).length;
   d.classList.add("wide");
   d.replaceChildren(h("h2", {}, heading),
@@ -9462,9 +9476,9 @@ function namesChangesDialog(heading, changes, path) {
     h("div", { class: "pick-list names-changes" }, changes.map(c => h("div", { class: "names-change" },
       h("span", { class: "names-from" }, c.from), icon("arrow-right", 14), h("b", {}, c.to), c.canRename ? null : h("span", { class: "names-warn" }, icon("triangle-alert", 14))))),
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), ok));
-  d.onclose = () => d.classList.remove("wide");
+  d.onclose = () => { d.classList.remove("wide"); resolve(false); };
   d.showModal();
-}
+});
 
 /** Names kept before every change: choose one to go back to. */
 function namesSnapshotsDialog(snapshots) {
@@ -10363,7 +10377,8 @@ const HELP = {
       "A preset keeps names for channels and categories, for example **Winter**. One click renames them all.",
       "**Default** keeps the usual names. It is collected when the page is first opened.",
       "Channels created by the bot are never touched: temporary rooms, “Create room”, tickets, group voice rooms and the media library.",
-      "The bot can switch presets by date, every year. After a period the Default names come back."
+      "The bot can switch presets by date, every year. After a period the Default names come back.",
+      "Nothing you click renames channels at once: you confirm first. Only switching by date, when it is on, works by itself."
     ]]],
     discord: [["In Discord", [
       "The bot needs **Manage Channels** in these categories (and Connect for voice channels).",
