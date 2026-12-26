@@ -94,14 +94,14 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             : 0);
     }
 
-    /// <summary>Что изменит пресет прямо сейчас.</summary>
+    /// <summary>Что изменит пресет прямо сейчас. «Default» возвращает все названия: его переключатели — только заготовка для новых пресетов.</summary>
     public List<Change> Changes(SocketGuild guild, GuildChannelNames g, ChannelNamePreset preset)
     {
         var list = new List<Change>();
         foreach (var channel in Pool(guild))
         {
-            if (preset.OffGroups.Contains(GroupOf(channel))) continue;
-            if (!preset.Channels.TryGetValue(channel.Id, out var entry) || !entry.On || entry.Name is not { } name) continue;
+            if (!preset.Channels.TryGetValue(channel.Id, out var entry) || entry.Name is not { } name) continue;
+            if (!preset.IsDefault && (!entry.On || preset.OffGroups.Contains(GroupOf(channel)))) continue;
             // Канал ещё ждёт переименования из прошлого раза — сравнивать надо с тем, что есть сейчас
             if (!IsNamed(g, channel, name)) list.Add(new Change(channel.Id, channel.Name, AsDiscordWrites(channel, name)));
         }
@@ -122,17 +122,54 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
         {
             if (g.Find(presetId) is not { } preset) return null;
             var changes = Changes(guild, g, preset);
-            if (changes.Count > 0 || g.Queue.Count > 0)
-            {
-                // Вернуть надо и те каналы, до которых прошлая очередь успела дойти, а этот пресет их не трогает
-                var before = g.Queue.Count > 0 ? new Dictionary<ulong, string>(g.Previous) : [];
-                foreach (var c in changes) before.TryAdd(c.ChannelId, c.From);
-                if (g.Queue.Count == 0) g.PreviousActiveId = g.ActiveId;
-                g.Previous = before;
-            }
-            Enqueue(g, changes);
+            Start(guild, g, changes, preset.Name);
             g.ActiveId = preset.Id;
             if (auto) g.AutoTargetId = preset.Id;
+            return changes.Count;
+        });
+        Wake();
+        return count;
+    }
+
+    /// <summary>Поставить смену в очередь: снапшот, запомнить прежние названия для «вернуть».</summary>
+    private void Start(SocketGuild guild, GuildChannelNames g, List<Change> changes, string reason)
+    {
+        if (changes.Count > 0) TakeSnapshot(guild, g, reason);
+        if (changes.Count > 0 || g.Queue.Count > 0)
+        {
+            // Вернуть надо и те каналы, до которых прошлая очередь успела дойти, а эта смена их не трогает
+            var before = g.Queue.Count > 0 ? new Dictionary<ulong, string>(g.Previous) : [];
+            foreach (var c in changes) before.TryAdd(c.ChannelId, c.From);
+            if (g.Queue.Count == 0) g.PreviousActiveId = g.ActiveId;
+            g.Previous = before;
+        }
+        Enqueue(g, changes);
+    }
+
+    /// <summary>Названия всех каналов сейчас. Такой же, как последний, не добавляется, чтобы копии не вытесняли полезные.</summary>
+    private void TakeSnapshot(SocketGuild guild, GuildChannelNames g, string before)
+    {
+        var names = Pool(guild).ToDictionary(c => c.Id, c => c.Name);
+        if (g.Snapshots.FirstOrDefault() is { } last && last.Names.Count == names.Count &&
+            names.All(n => last.Names.TryGetValue(n.Key, out var old) && old == n.Value)) return;
+        g.Snapshots.Insert(0, new ChannelNamesSnapshot { Before = before, ActiveId = g.ActiveId, Names = names });
+        if (g.Snapshots.Count > ChannelNamesStore.MaxSnapshots) g.Snapshots.RemoveRange(ChannelNamesStore.MaxSnapshots, g.Snapshots.Count - ChannelNamesStore.MaxSnapshots);
+    }
+
+    /// <summary>Что изменит возврат к снапшоту. Каналы, которых в нём нет, не трогаются.</summary>
+    public List<Change> Changes(SocketGuild guild, ChannelNamesSnapshot snapshot) => Pool(guild)
+        .Where(c => snapshot.Names.TryGetValue(c.Id, out var name) && name != c.Name)
+        .Select(c => new Change(c.Id, c.Name, snapshot.Names[c.Id])).ToList();
+
+    /// <summary>Вернуть названия из снапшота. null — его уже нет.</summary>
+    public int? Restore(SocketGuild guild, string snapshotId)
+    {
+        var count = store.Update<int?>(guild.Id, g =>
+        {
+            if (g.Snapshots.Find(s => s.Id == snapshotId) is not { } snapshot) return null;
+            var changes = Changes(guild, snapshot);
+            Start(guild, g, changes, "names put back");
+            g.ActiveId = g.Find(snapshot.ActiveId)?.Id;
             return changes.Count;
         });
         Wake();
@@ -148,6 +185,7 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             var changes = g.Previous
                 .Where(p => pool.TryGetValue(p.Key, out var c) && c.Name != p.Value)
                 .Select(p => new Change(p.Key, pool[p.Key].Name, p.Value)).ToList();
+            if (changes.Count > 0) TakeSnapshot(guild, g, "names put back");
             Enqueue(g, changes);
             g.ActiveId = g.PreviousActiveId;
             g.PreviousActiveId = null;

@@ -54,6 +54,18 @@ public sealed class AppliedName
     public string Got { get; set; } = "";
 }
 
+/// <summary>Названия всех каналов перед сменой — чтобы вернуть их, даже если после неё были другие.</summary>
+public sealed class ChannelNamesSnapshot
+{
+    public string Id { get; set; } = IdGen.New();
+    public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Перед чем сделан (название пресета или «names put back»).</summary>
+    public string Before { get; set; } = "";
+    /// <summary>Пресет, который тогда был применён.</summary>
+    public string? ActiveId { get; set; }
+    public Dictionary<ulong, string> Names { get; set; } = new();
+}
+
 public sealed class GuildChannelNames
 {
     public List<ChannelNamePreset> Presets { get; set; } = [];
@@ -74,6 +86,9 @@ public sealed class GuildChannelNames
     public Dictionary<ulong, string> Previous { get; set; } = new();
     public string? PreviousActiveId { get; set; }
 
+    /// <summary>Снапшоты, новые первыми.</summary>
+    public List<ChannelNamesSnapshot> Snapshots { get; set; } = [];
+
     public ChannelNamePreset? Default => Presets.Find(p => p.IsDefault);
     public ChannelNamePreset? Find(string? id) => Presets.Find(p => p.Id == id);
 }
@@ -81,7 +96,7 @@ public sealed class GuildChannelNames
 /// <summary>data/channel-names.json — пресеты названий каналов и очередь переименований по серверам.</summary>
 public sealed class ChannelNamesStore
 {
-    public const int MaxPresets = 30;
+    public const int MaxPresets = 30, MaxSnapshots = 10;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _lock = new();

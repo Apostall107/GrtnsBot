@@ -67,6 +67,7 @@ public static partial class PanelApi
                 }),
                 failed = data.Failed.Select(f => new { name = NameOf(f.Key), error = f.Value }),
                 undo = data.Previous.Count(p => guild.GetChannel(p.Key) is { } c && c.Name != p.Value),
+                snapshots = data.Snapshots.Select(s => new { id = s.Id, at = s.At.ToUnixTimeMilliseconds(), before = s.Before, channels = s.Names.Count }),
                 newChannels = service.NewChannels(guild, data).Select(c => c.Name)
             });
         });
@@ -87,6 +88,16 @@ public static partial class PanelApi
                 {
                     preset.Channels = source.Channels.ToDictionary(x => x.Key, x => new ChannelNameEntry { Name = x.Value.Name, On = x.Value.On });
                     preset.OffGroups = [.. source.OffGroups];
+                }
+                else
+                {
+                    // Что включено в новом пресете, решают переключатели «Default»
+                    foreach (var (id, usual) in d.Default.Channels)
+                    {
+                        if (preset.Channels.TryGetValue(id, out var entry)) entry.On = usual.On;
+                        else if (body.Start != "current") preset.Channels[id] = new ChannelNameEntry { On = usual.On };
+                    }
+                    preset.OffGroups = [.. d.Default.OffGroups];
                 }
                 d.Presets.Add(preset);
                 return Results.Ok(new { id = preset.Id });
@@ -151,11 +162,7 @@ public static partial class PanelApi
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var data = store.Get(guildId);
             if (data.Find(presetId) is not { } p) return Error("Preset not found.");
-            return Results.Ok(service.Changes(guild, data, p).Select(c => new
-            {
-                from = c.From, to = c.To, category = guild.GetCategoryChannel(c.ChannelId) is not null,
-                canRename = guild.GetChannel(c.ChannelId) is { } channel && ChannelNamesService.CanRename(channel)
-            }));
+            return Results.Ok(ChangesDto(guild, service.Changes(guild, data, p)));
         });
 
         g.MapPost("/presets/{presetId}/apply", (ulong guildId, string presetId, DiscordSocketClient client, [FromServices] ChannelNamesService service) =>
@@ -163,6 +170,22 @@ public static partial class PanelApi
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             if (!GuildCache.Loaded(guild)) return Error("The bot is still connecting to Discord. Try again in a minute.");
             return service.Apply(guild, presetId) is { } count ? Results.Ok(new { count }) : Error("Preset not found.");
+        });
+
+        g.MapGet("/snapshots/{snapshotId}/preview", (ulong guildId, string snapshotId, DiscordSocketClient client, [FromServices] ChannelNamesStore store,
+            [FromServices] ChannelNamesService service) =>
+        {
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
+            return store.Get(guildId).Snapshots.Find(s => s.Id == snapshotId) is { } snapshot
+                ? Results.Ok(ChangesDto(guild, service.Changes(guild, snapshot)))
+                : Error("This snapshot is no longer kept.");
+        });
+
+        g.MapPost("/snapshots/{snapshotId}/restore", (ulong guildId, string snapshotId, DiscordSocketClient client, [FromServices] ChannelNamesService service) =>
+        {
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
+            if (!GuildCache.Loaded(guild)) return Error("The bot is still connecting to Discord. Try again in a minute.");
+            return service.Restore(guild, snapshotId) is { } count ? Results.Ok(new { count }) : Error("This snapshot is no longer kept.");
         });
 
         g.MapPost("/undo", (ulong guildId, DiscordSocketClient client, [FromServices] ChannelNamesService service) =>
@@ -191,6 +214,12 @@ public static partial class PanelApi
             return Results.Ok();
         });
     }
+
+    private static object ChangesDto(SocketGuild guild, List<ChannelNamesService.Change> changes) => changes.Select(c => new
+    {
+        from = c.From, to = c.To,
+        canRename = guild.GetChannel(c.ChannelId) is { } channel && ChannelNamesService.CanRename(channel)
+    }).ToList();
 
     private static string? NameError(GuildChannelNames d, string name, ChannelNamePreset? self) =>
         name.Length is 0 or > MaxPresetName ? $"The preset name must be 1–{MaxPresetName} characters."
