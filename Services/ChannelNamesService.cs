@@ -206,6 +206,11 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
     /// <summary>Пресет, который должен стоять сегодня по датам.</summary>
     public ChannelNamePreset? ByDate(GuildChannelNames g) => g.Presets.Find(p => !p.IsDefault && p.IsOn(time.Today)) ?? g.Default;
 
+    /// <summary>На что бот сам сменит названия прямо сейчас, если пресеты станут такими, как в g. null — ничего не изменится.</summary>
+    public (ChannelNamePreset Preset, List<Change> Changes)? SwitchNow(SocketGuild guild, GuildChannelNames g) =>
+        g.AutoSwitch && ByDate(g) is { } target && target.Id != g.AutoTargetId && Changes(guild, g, target) is { Count: > 0 } changes
+            ? (target, changes) : null;
+
     /// <summary>Проверить даты сейчас, не дожидаясь следующей минуты.</summary>
     public void Wake()
     {

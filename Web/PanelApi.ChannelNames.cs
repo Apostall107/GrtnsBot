@@ -105,7 +105,7 @@ public static partial class PanelApi
         });
 
         g.MapPut("/presets/{presetId}", (ulong guildId, string presetId, ChannelNamesPresetBody body, DiscordSocketClient client,
-            [FromServices] ChannelNamesStore store, [FromServices] ChannelNamesService service) =>
+            [FromServices] ChannelNamesStore store, [FromServices] ChannelNamesService service, bool confirm = false) =>
         {
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var allowed = service.Pool(guild).Select(c => c.Id).ToHashSet();
@@ -123,7 +123,7 @@ public static partial class PanelApi
                 (from, to) = (YearDay(body.From), YearDay(body.To));
                 if (from is null || to is null) return Error("Choose the first and the last day of the period.");
             }
-            var saved = store.Update(guildId, d =>
+            return ChangePresets(guild, store, service, confirm, d =>
             {
                 if (d.Find(presetId) is not { } p) return Error("Preset not found.");
                 var name = p.IsDefault ? p.Name : (body.Name ?? "").Trim();
@@ -140,21 +140,24 @@ public static partial class PanelApi
                 p.OffGroups = (body.OffGroups ?? []).Select(x => x == "0" ? 0UL : ParseId(x) ?? ulong.MaxValue).Where(x => x != ulong.MaxValue).ToHashSet();
                 // Каналы, которых сейчас не видно, остаются в пресете как были
                 foreach (var (id, entry) in names) p.Channels[id] = entry;
-                return Results.Ok();
+                return null;
             });
-            service.Wake();
-            return saved;
         });
 
-        g.MapDelete("/presets/{presetId}", (ulong guildId, string presetId, [FromServices] ChannelNamesStore store) => store.Update(guildId, d =>
+        g.MapDelete("/presets/{presetId}", (ulong guildId, string presetId, DiscordSocketClient client, [FromServices] ChannelNamesStore store,
+            [FromServices] ChannelNamesService service, bool confirm = false) =>
         {
-            if (d.Find(presetId) is not { } p) return Error("Preset not found.");
-            if (p.IsDefault) return Error("The Default preset can't be deleted.");
-            d.Presets.Remove(p);
-            if (d.ActiveId == p.Id) d.ActiveId = null;
-            if (d.PreviousActiveId == p.Id) d.PreviousActiveId = null;
-            return Results.Ok();
-        }));
+            if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
+            return ChangePresets(guild, store, service, confirm, d =>
+            {
+                if (d.Find(presetId) is not { } p) return Error("Preset not found.");
+                if (p.IsDefault) return Error("The Default preset can't be deleted.");
+                d.Presets.Remove(p);
+                if (d.ActiveId == p.Id) d.ActiveId = null;
+                if (d.PreviousActiveId == p.Id) d.PreviousActiveId = null;
+                return null;
+            });
+        });
 
         g.MapGet("/presets/{presetId}/preview", (ulong guildId, string presetId, DiscordSocketClient client, [FromServices] ChannelNamesStore store,
             [FromServices] ChannelNamesService service) =>
@@ -213,6 +216,25 @@ public static partial class PanelApi
             service.Wake();
             return Results.Ok();
         });
+    }
+
+    /// <summary>
+    /// Правка пресетов. Если из-за неё бот тут же сменил бы названия по датам, без confirm ничего не сохраняется:
+    /// ответ 409 со списком «было и станет», чтобы человек сначала согласился. change возвращает ошибку или null.
+    /// </summary>
+    private static IResult ChangePresets(SocketGuild guild, ChannelNamesStore store, ChannelNamesService service, bool confirm, Func<GuildChannelNames, IResult?> change)
+    {
+        if (!confirm)
+        {
+            var probe = store.Get(guild.Id);
+            if (change(probe) is { } error) return error;
+            if (service.SwitchNow(guild, probe) is { } now)
+                return Results.Json(new { error = $"This would switch channel names to “{now.Preset.Name}” right away. Reload the page and confirm it.",
+                    preset = now.Preset.Name, changes = ChangesDto(guild, now.Changes) }, statusCode: StatusCodes.Status409Conflict);
+        }
+        var saved = store.Update(guild.Id, d => change(d) ?? Results.Ok());
+        service.Wake();
+        return saved;
     }
 
     private static object ChangesDto(SocketGuild guild, List<ChannelNamesService.Change> changes) => changes.Select(c => new
