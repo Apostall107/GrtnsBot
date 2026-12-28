@@ -113,8 +113,8 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
     public async Task OnOwnerCharacter(string draftId, string[] values)
     {
         if (await GetDraftAsync(draftId) is not { } d) return;
-        var pick = profile.PickerFor(d.GuildId, d.OwnerId, d.ProjectKey).FirstOrDefault(c => c.Name == values[0]);
-        d.OwnerCharacter = pick?.Name;
+        var pick = profile.PickerFor(d.GuildId, d.OwnerId, d.ProjectKey).FirstOrDefault(c => c.Pick == values[0]);
+        d.OwnerCharacter = pick?.Pick;
         d.OwnerGs = pick?.Gs;
         d.OwnerCp = pick?.Cp;
         await ShowAsync(SizeScreen(d));
@@ -539,7 +539,7 @@ public sealed class LfgModule(PanelService panels, LfgPublisher publisher, Audit
         }
         // Discord waits only 3 s for an answer; joining saves and redraws the post (can be slower) — acknowledge first
         await DeferAsync();
-        characters.Add(Context.Guild.Id, Context.User.Id, values[0], ScopeOf(groupId)); // поднимает персонажа наверх списка
+        characters.Add(Context.Guild.Id, Context.User.Id, CharacterStore.Split(values[0]).Name, ScopeOf(groupId)); // поднимает персонажа наверх списка
         var result = await JoinAsync(groupId, Enum.Parse<SlotRole>(role), values[0]);
         var controls = ProfileControls(groupId);
         await Component.ModifyOriginalResponseAsync(m =>

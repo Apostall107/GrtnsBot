@@ -168,6 +168,9 @@ public static class BotTextCatalog
         T("lfg.profile.removed", "“removed”", "removed", null, 50);
         T("lfg.profile.done", "Result for the character", "{result} — for **{name}**. It's saved for this character and shown in your groups.", "{result}, {name}", 1500);
         T("lfg.profile.classUnavailable", "Class not available", "This class is not available in this project.", null, 500);
+        T("lfg.profile.buildPlaceholder", "Build menu placeholder (projects with builds)", "🎭 Build of {name}: pick 2 classes", "{name}", Placeholder);
+        T("lfg.profile.buildSaved", "Build saved after signing up", "🎭 Build saved for **{name}**: {build}. You can add more builds and set their GS on the site, in My characters.", "{name}, {build}", 1000);
+        T("lfg.profile.buildRole", "Build doesn't play the role", "Neither of these classes plays {role} — pick another pair or sign up with another role.", "{role}", 500);
         T("lfg.profile.badGs", "Wrong GS", "GS must be a number (0–99999).", null, 500);
         T("lfg.profile.notInGroup", "Not in the group anymore", "You are not in this group anymore.", null, 500);
         T("lfg.profile.noName", "Signup without a character name", "Your signup has no character name.", null, 500);
@@ -422,6 +425,11 @@ public static class BotTextCatalog
         T("char.notFoundAdd", "Character not found (add first)", "Character not found — add it with `/character add` first.", null, 500);
         T("char.unknownProject", "Unknown project", "Unknown project — pick one from the list.", null, 500);
         T("char.projectRole", "Project role required", "Characters of **{project}** need {roles}.", "{project}, {roles}", 500);
+        T("char.useBuilds", "Class / GS in a project with builds", "In this project class and GS belong to a build — set them on the site, in My characters.", null, 500);
+        T("char.buildClasses", "Build: two different classes needed", "A build needs two different classes of this project.", null, 300);
+        T("char.buildDuplicate", "Build: already exists", "This character already has this build. To keep both, give one of them a name.", null, 300);
+        T("char.buildLimit", "Build: limit reached", "Up to {max} builds per character.", "{max}", 300);
+        T("char.buildNotFound", "Build: not found", "This build no longer exists.", null, 300);
         T("char.enterName", "Rename: empty name", "Enter a name.", null, 300);
         T("char.nameTooLong", "Rename: name too long", "Name: up to {max} characters.", "{max}", 300);
         T("char.duplicate", "Rename: name taken", "You already have a character with this name.", null, 300);

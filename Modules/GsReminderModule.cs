@@ -29,9 +29,10 @@ public sealed class GsReminderModule(GsReminderService reminder, CharacterStore 
     {
         if (!ulong.TryParse(guildIdText, out var guildId) || values.Length == 0) return;
         var (scope, name) = Split(values[0]);
-        var gs = characters.GetInfo(guildId, Context.User.Id, name, scope)?.Gs;
+        var play = characters.GetPlay(guildId, Context.User.Id, name, scope);
+        var gs = play?.Gs;
         var modal = new ModalBuilder()
-            .WithTitle(Tx.Clip(Tx.Get(guildId, "gs.reminder.modalTitle", ("name", name)), 45))
+            .WithTitle(Tx.Clip(Tx.Get(guildId, "gs.reminder.modalTitle", ("name", Title(guildId, name, play))), 45))
             .WithCustomId($"gsr:m:{guildId}|{values[0]}")
             .AddTextInput(Tx.Get(guildId, "lfg.profile.gsLabel"), "gs", TextInputStyle.Short, placeholder: Tx.Get(guildId, "lfg.profile.gsHint"),
                 maxLength: 6, required: true, value: gs?.ToString())
@@ -51,14 +52,18 @@ public sealed class GsReminderModule(GsReminderService reminder, CharacterStore 
             return;
         }
         await DeferAsync(ephemeral: true);
+        var title = Title(guildId, name, characters.GetPlay(guildId, Context.User.Id, name, scope));
         if (!characters.SetGs(guildId, Context.User.Id, name, gs, scope, confirm: true))
         {
-            await FollowupAsync(Tx.Get(guildId, "char.gsArmory", ("name", Format.Sanitize(name))), ephemeral: true);
+            await FollowupAsync(Tx.Get(guildId, "char.gsArmory", ("name", Format.Sanitize(title))), ephemeral: true);
             return;
         }
-        var updated = await profiles.RefreshCharacterAsync(guildId, Context.User.Id, name, scope);
-        await FollowupAsync(Tx.Get(guildId, "gs.reminder.saved", ("name", Format.Sanitize(name)), ("gs", gs), ("groups", updated)), ephemeral: true);
+        var updated = await profiles.RefreshCharacterAsync(guildId, Context.User.Id, CharacterStore.Split(name).Name, scope);
+        await FollowupAsync(Tx.Get(guildId, "gs.reminder.saved", ("name", Format.Sanitize(title)), ("gs", gs), ("groups", updated)), ephemeral: true);
     }
+
+    private string Title(ulong guildId, string pick, CharacterInfo? play) => CharacterStore.Split(pick).Name +
+        (play?.Build is { } b ? $" — {LfgSignupService.BuildLabel(Context.Client.GetGuild(guildId), b)}" : "");
 
     /// <summary>"scope|имя" → (scope или null, имя).</summary>
     private static (string? Scope, string Name) Split(string value)

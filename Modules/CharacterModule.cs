@@ -36,6 +36,10 @@ public sealed class CharacterModule(CharacterStore store, LfgProfileService prof
                 var icon = profiles.Icon(Context.Guild.Id, info?.ClassRoleId is { } r ? Context.Guild.GetRole(r) : null, key);
                 var gsText = info?.Gs is { } g ? $" · GS {g}" : "";
                 sb.AppendLine($"• {(icon is null ? "" : icon + " ")}**{Format.Sanitize(name)}**{gsText}");
+                if (projects.HasBuilds(Context.Guild.Id, key))
+                    foreach (var b in info?.Builds ?? [])
+                        sb.AppendLine($"  - {profiles.Icon(Context.Guild.Id, Context.Guild.GetRole(b.ClassRoleId), key)}{profiles.Icon(Context.Guild.Id, Context.Guild.GetRole(b.ClassRoleId2), key)} " +
+                                      $"{Format.Sanitize(LfgSignupService.BuildLabel(Context.Guild, b))}{(b.Gs is { } bg ? $" · GS {bg}" : "")}");
                 if (!string.IsNullOrWhiteSpace(info?.Comment)) sb.AppendLine($"-# 💬 {Format.Sanitize(info.Comment)}");
             }
         }
@@ -66,6 +70,7 @@ public sealed class CharacterModule(CharacterStore store, LfgProfileService prof
         [Summary("project", "Game / project (empty = default)"), Autocomplete(typeof(ProjectAutocomplete))] string? project = null)
     {
         if (await ScopeAsync(project) is not { } scope || await ExactAsync(name, scope.Value) is not { } exact) return;
+        if (await UsesBuildsAsync(scope.ProjectKey)) return;
 
         if (role is not null && profiles.ClassRoles(Context.Guild.Id, Context.User.Id, scope.ProjectKey).All(r => r.Id != role.Id))
         {
@@ -114,6 +119,7 @@ public sealed class CharacterModule(CharacterStore store, LfgProfileService prof
             return;
         }
         if (await ScopeAsync(project) is not { } scope || await ExactAsync(name, scope.Value) is not { } exact) return;
+        if (await UsesBuildsAsync(scope.ProjectKey)) return;
 
         await DeferAsync(ephemeral: true);
         if (!store.SetGs(Context.Guild.Id, Context.User.Id, exact, gs, scope.Value))
@@ -173,6 +179,14 @@ public sealed class CharacterModule(CharacterStore store, LfgProfileService prof
             return null;
         }
         return (projects.Scope(Context.Guild.Id, project?.Key), project is null ? "" : $" ({Format.Sanitize(project.Name)})", project?.Key);
+    }
+
+    /// <summary>В проекте с билдами класс и GS — у билда, их меняют на сайте. true — ответ уже отправлен.</summary>
+    private async Task<bool> UsesBuildsAsync(string? projectKey)
+    {
+        if (!projects.HasBuilds(Context.Guild.Id, projectKey)) return false;
+        await RespondAsync(T("char.useBuilds"), ephemeral: true);
+        return true;
     }
 
     private async Task<string?> ExactAsync(string name, string? scope)

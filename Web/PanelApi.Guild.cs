@@ -149,14 +149,13 @@ public static partial class PanelApi
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             await WarmMembersAsync(client, guild, characters.All(guildId).Select(c => c.UserId));
             var def = projects.DefaultKey(guildId);
-            var list = characters.All(guildId)
+            var list = characters.AllPlays(guildId, scope => projects.HasBuilds(guildId, scope))
                 .Select(c =>
                 {
                     var user = guild.GetUser(c.UserId);
                     var projectKey = c.Scope ?? def;
                     var classId = c.Info?.ClassRoleId;
-                    var slotRoles = classId is { } id && projects.EffectiveClassSlotRoles(guildId, projectKey).TryGetValue(id, out var sr)
-                        ? sr.Select(r => r.ToString()).ToList() : [];
+                    var slotRoles = projects.SlotRolesOf(guildId, projectKey, c.Info?.ClassIds ?? [], out _).Select(r => r.ToString()).ToList();
                     var act = activity.Get(guildId, c.UserId);
                     return new
                     {
@@ -166,6 +165,9 @@ public static partial class PanelApi
                         project = projectKey,
                         classRole = classId is { } cid ? Role(guild, cid) : null,
                         classIcon = classId is { } ci ? projects.ClassIcon(guildId, guild.GetRole(ci), projectKey) : null,
+                        classRole2 = c.Info?.Build is { } b2 ? Role(guild, b2.ClassRoleId2) : null,
+                        classIcon2 = c.Info?.Build is { } b3 ? projects.ClassIcon(guildId, guild.GetRole(b3.ClassRoleId2), projectKey) : null,
+                        build = c.Info?.Build is { } b ? LfgSignupService.BuildLabel(guild, b) : null,
                         slotRoles,
                         gs = c.Info?.Gs,
                         armory = ArmoryDto(c.Info?.Armory),

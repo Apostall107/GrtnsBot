@@ -3336,3 +3336,11 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
   .table tr.owner-char { padding-left: 12px; }
   .table tr.owner-char td:first-child { padding-left: 0; }
 }
+
+/* Builds: two classes with their own GS */
+.class-pair { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.build-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.build-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.build-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); }
+.build-row .grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.build-icons { flex: none; min-width: 38px; }

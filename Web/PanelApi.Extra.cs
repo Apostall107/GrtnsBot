@@ -84,6 +84,7 @@ public static partial class PanelApi
                     key = p.Key,
                     name = p.Name,
                     isDefault = p.Key == def,
+                    hasBuilds = p.HasBuilds,
                     roles = p.RoleIds.Select(id => Role(guild, id))
                 }),
                 panels = panels.GetPosted(guildId, "lfg").Select(p => new
@@ -106,7 +107,8 @@ public static partial class PanelApi
             {
                 Key = projectKey,
                 Name = name,
-                RoleIds = ParseIds(body.RoleIds).Where(id => guild.GetRole(id) is not null).Take(10).ToList()
+                RoleIds = ParseIds(body.RoleIds).Where(id => guild.GetRole(id) is not null).Take(10).ToList(),
+                HasBuilds = body.HasBuilds ?? projects.Find(guildId, projectKey)?.HasBuilds ?? false
             });
             // Проект по умолчанию не переключается: в нём лежат персонажи, сборы и панели, созданные до проектов.
             // Его смена «переселила» бы эти данные в другой проект. Первый созданный проект — по умолчанию.
@@ -587,8 +589,10 @@ public static partial class PanelApi
                     if (name.Length is 0 or > 32) { error = "The character name must be 1–32 characters."; break; }
                     var slot = group.Slots.Find(x => x.UserId == userId);
                     var reserve = group.FindReserve(userId);
-                    if (slot is not null) slot.CharacterName = name;
-                    else if (reserve is not null) reserve.CharacterName = name;
+                    SeatProfile? seat = slot is not null ? slot : reserve;
+                    // Другой персонаж — его первый билд (если билды в проекте есть), тот же — билд остаётся
+                    if (seat is not null && !string.Equals(seat.CharacterName, name, StringComparison.OrdinalIgnoreCase))
+                        (seat.CharacterName, seat.BuildId) = CharacterStore.Split(signup.WithBuild(group, userId, name.Replace("`", "")));
                     error = slot is null && reserve is null ? "This member is no longer in the group." : null;
                     if (error is null) signup.ApplyProfile(group, userId); // класс и заметка нового персонажа
                     break;
@@ -1045,6 +1049,9 @@ public static partial class PanelApi
         ("PUT", "/dm-prefs", "settings", "Changed bot DM settings"),
         ("POST", "/me/groups/{groupId}/ready", "lfg", "Marked ready (site)"),
         ("PUT", "/me/notify", "lfg", "Changed own DM notifications (site)"),
+        ("POST", "/me/characters/{name}/builds", "lfg", "Added a character build (site)"),
+        ("PUT", "/me/characters/{name}/builds/{id}", "lfg", "Edited a character build (site)"),
+        ("DELETE", "/me/characters/{name}/builds/{id}", "lfg", "Removed a character build (site)"),
         ("POST", "/me/characters/{name}/gs-confirm", "lfg", "Confirmed GS is current (site)"),
         ("POST", "/me/characters/{name}/armory", "lfg", "Linked character to the official armory (site)"),
         ("DELETE", "/me/characters/{name}/armory", "lfg", "Unlinked character from the official armory (site)"),
@@ -1169,7 +1176,7 @@ public sealed record RecurringBody(string? ChannelId, string? ActivityKey, strin
     List<int>? Days, string? Time, int PostHoursBefore = 24, bool NotifyByDm = true, bool SeatOwner = true, bool Enabled = true,
     string? OwnerId = null, List<string>? RequiredRoleIds = null, int? MinGs = null, string? ProjectKey = null,
     List<string?>? SlotRequirements = null, string? Note = null, bool LimitByCp = false);
-public sealed record LfgProjectBody(string? Name, List<string>? RoleIds, bool IsDefault = false);
+public sealed record LfgProjectBody(string? Name, List<string>? RoleIds, bool IsDefault = false, bool? HasBuilds = null);
 public sealed record LfgPanelProjectBody(string? ProjectKey);
 public sealed record ClassIconBody(string? RoleId, string? Icon, List<string>? Slots = null);
 public sealed record ClassIconsBody(List<ClassIconBody>? Classes);

@@ -48,7 +48,7 @@ public sealed class GsReminderService(DiscordSocketClient client, GuildPrefsStor
         var days = Math.Clamp(prefs.Get(guildId).GsReminderDays, 1, 365);
         var cutoff = DateTimeOffset.UtcNow.AddDays(-days);
         var guild = client.GetGuild(guildId);
-        return characters.All(guildId)
+        return characters.AllPlays(guildId, scope => projects.HasBuilds(guildId, scope))
             .Where(c => guild?.GetUser(c.UserId) is not null)
             .Where(c => c.Info?.GsUpdatedAt is not { } at || at < cutoff || c.Info.Gs is null)
             .GroupBy(c => c.UserId)
@@ -87,7 +87,7 @@ public sealed class GsReminderService(DiscordSocketClient client, GuildPrefsStor
                 {
                     var user = guild.GetUser(userId);
                     if (user is null) continue;
-                    var names = string.Join(", ", list.Select(c => $"**{Format.Sanitize(c.Name)}**"));
+                    var names = string.Join(", ", list.Select(c => $"**{Format.Sanitize(Label(guild, c))}**"));
                     await user.SendMessageAsync(Tx.Get(guildId, "gs.reminder.dm", ("server", Format.Sanitize(guild.Name)), ("characters", names)),
                         components: button);
                     await Task.Delay(1000);
@@ -103,19 +103,23 @@ public sealed class GsReminderService(DiscordSocketClient client, GuildPrefsStor
         return stale.Count;
     }
 
+    private static string Label(SocketGuild? guild, RosterCharacter c) =>
+        c.Info?.Build is { } b ? $"{c.Name} — {LfgSignupService.BuildLabel(guild, b)}" : c.Name;
+
     /// <summary>Персонажи участника для выбора в окне GS: значение "scope|имя", подпись с проектом и текущим GS.</summary>
     public IReadOnlyList<(string Value, string Label, string? Description)> Choices(ulong guildId, ulong userId)
     {
         var names = projects.GetProjects(guildId).ToDictionary(x => x.Key, x => x.Name);
         var def = projects.DefaultKey(guildId);
-        return characters.All(guildId).Where(c => c.UserId == userId)
+        var guild = client.GetGuild(guildId);
+        return characters.AllPlays(guildId, scope => projects.HasBuilds(guildId, scope)).Where(c => c.UserId == userId)
             .OrderBy(c => c.Info?.GsUpdatedAt ?? DateTimeOffset.MinValue)
             .Take(25)
             .Select(c =>
             {
                 var project = names.TryGetValue(c.Scope ?? def ?? "", out var n) ? n : null;
                 var gs = c.Info?.Gs is { } v ? $"GS {v}" : "GS —";
-                return ($"{c.Scope}|{c.Name}", c.Name, (string?)(project is null ? gs : $"{project} · {gs}"));
+                return ($"{c.Scope}|{c.Pick}", Tx.Clip(Label(guild, c), 100), (string?)(project is null ? gs : $"{project} · {gs}"));
             }).ToList();
     }
 }

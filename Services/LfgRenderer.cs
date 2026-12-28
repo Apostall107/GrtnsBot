@@ -57,7 +57,7 @@ public static class LfgRenderer
             .WithPlaceholder(Tx.Get(gid, "lfg.wiz.ownerCharPlaceholder"));
         foreach (var c in characters.Take(CharacterStore.MaxPerUser))
         {
-            var option = new SelectMenuOptionBuilder().WithLabel(Trim(c.Name + GsText(c.Gs, c.Cp))).WithValue(c.Name);
+            var option = new SelectMenuOptionBuilder().WithLabel(Trim(c.Label + GsText(c.Gs, c.Cp))).WithValue(c.Pick);
             if (!string.IsNullOrWhiteSpace(c.Note)) option.WithDescription(Trim("💬 " + c.Note));
             if (LfgProjectStore.ToEmote(c.Icon) is { } emote) option.WithEmote(emote);
             menu.AddOption(option);
@@ -361,7 +361,7 @@ public static class LfgRenderer
         foreach (var c in characters.Take(CharacterStore.MaxPerUser))
         {
             // Ник · GS · CP в строке, заметка — строкой ниже
-            var option = new SelectMenuOptionBuilder().WithLabel(Trim(c.Name + GsText(c.Gs, c.Cp))).WithValue(c.Name);
+            var option = new SelectMenuOptionBuilder().WithLabel(Trim(c.Label + GsText(c.Gs, c.Cp))).WithValue(c.Pick);
             if (!string.IsNullOrWhiteSpace(c.Note)) option.WithDescription(Trim("💬 " + c.Note));
             if (LfgProjectStore.ToEmote(c.Icon) is { } emote) option.WithEmote(emote);
             menu.AddOption(option);
@@ -638,11 +638,11 @@ public static class LfgRenderer
     private static string CompactRoster(LfgGroup g, bool mentionsOnly)
     {
         var sb = new StringBuilder();
-        string Who(ulong id, string? name, string? icon) =>
-            mentionsOnly || name is null ? $"<@{id}>" : $"<@{id}>{ClassIcon(icon)} **{Format.Sanitize(name)}**";
+        string Who(ulong id, SeatProfile p) =>
+            mentionsOnly || p.CharacterName is not { } name ? $"<@{id}>" : $"<@{id}>{ClassIcons(p)} **{Format.Sanitize(name)}**";
         foreach (var role in g.Slots.Where(x => x.UserId is not null).GroupBy(x => x.TakenAs is { } t && t != SlotRole.Any ? t : x.Role))
             sb.AppendLine($"{role.Key.Emoji()} **{role.Key.Label()}** ({role.Count()}): " +
-                          string.Join(mentionsOnly ? " " : " · ", role.Select(x => Who(x.UserId!.Value, x.CharacterName, x.ClassIcon) +
+                          string.Join(mentionsOnly ? " " : " · ", role.Select(x => Who(x.UserId!.Value, x) +
                               (x.Attended switch { true => " ✅", false => " ❌", _ => x.Ready ? " 🟢" : "" }))));
         var open = g.Slots.Where(x => x.IsOpen).GroupBy(x => x.Role).ToList();
         if (open.Count > 0)
@@ -653,7 +653,7 @@ public static class LfgRenderer
         {
             sb.AppendLine();
             sb.AppendText(Tx.Get(g.GuildId, "lfg.post.reserve", ("count", g.Reserve.Count)));
-            sb.AppendLine(string.Join(mentionsOnly ? " " : " · ", g.Reserve.Select(r => $"{r.Role.Emoji()} " + Who(r.UserId, r.CharacterName, r.ClassIcon))));
+            sb.AppendLine(string.Join(mentionsOnly ? " " : " · ", g.Reserve.Select(r => $"{r.Role.Emoji()} " + Who(r.UserId, r))));
         }
         return sb.ToString();
     }
@@ -674,7 +674,7 @@ public static class LfgRenderer
             sb.AppendText(Tx.Get(g.GuildId, "lfg.post.reserve", ("count", g.Reserve.Count)));
             foreach (var r in g.Reserve)
             {
-                sb.AppendLine($"{r.Role.Emoji()} <@{r.UserId}>{ClassIcon(r.ClassIcon)} **{Format.Sanitize(r.CharacterName ?? "-")}**{ServerMark(r.Server, home)}{GsText(r.Gs, r.Cp)}");
+                sb.AppendLine($"{r.Role.Emoji()} <@{r.UserId}>{ClassIcons(r)} **{Format.Sanitize(r.CharacterName ?? "-")}**{BuildText(r)}{ServerMark(r.Server, home)}{GsText(r.Gs, r.Cp)}");
                 if (withComments) AppendComment(sb, r.Comment);
             }
         }
@@ -683,6 +683,11 @@ public static class LfgRenderer
 
     /// <summary>Иконка класса после ника — только иконка (эмодзи из LFG → Classes или эмодзи роли), без упоминания роли.</summary>
     private static string ClassIcon(string? icon) => string.IsNullOrWhiteSpace(icon) ? "" : $" {icon}";
+
+    /// <summary>Иконки классов: одна, у билда — обе.</summary>
+    private static string ClassIcons(SeatProfile p) => ClassIcon($"{p.ClassIcon}{p.ClassIcon2}");
+
+    private static string BuildText(SeatProfile p) => p.Build is { } b ? $" ({Format.Sanitize(b)})" : "";
 
     private static void AppendComment(StringBuilder sb, string? comment)
     {
@@ -697,10 +702,10 @@ public static class LfgRenderer
         var takenAs = s.Role == SlotRole.Any && s.TakenAs is { } t && t != SlotRole.Any
             ? $" ({t.Emoji()} {t.Label()})"
             : "";
-        var character = s.CharacterName is { } name ? $" **{Format.Sanitize(name)}**{ServerMark(s.Server, home)}{GsText(s.Gs, s.Cp)}" : "";
+        var character = s.CharacterName is { } name ? $" **{Format.Sanitize(name)}**{BuildText(s)}{ServerMark(s.Server, home)}{GsText(s.Gs, s.Cp)}" : "";
         // Явка (после старта) важнее отметки готовности (🟢 — нажал «Готов» в напоминании)
         var attended = s.Attended switch { true => " ✅", false => " ❌", _ => s.Ready ? " 🟢" : "" };
-        return $"{SlotHead(i, s)} — <@{userId}>{ClassIcon(s.ClassIcon)}{character}{takenAs}{attended}";
+        return $"{SlotHead(i, s)} — <@{userId}>{ClassIcons(s)}{character}{takenAs}{attended}";
     }
 
     private static string GsText(int? gs, int? cp = null) => (gs is { } v ? $" · GS {v}" : "") + (cp is { } c ? $" · CP {Compact(c)}" : "");

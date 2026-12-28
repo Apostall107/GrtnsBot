@@ -74,7 +74,7 @@ public sealed class LfgDmModule(LfgStore store, CharacterStore characters, LfgSi
             await RespondAsync(blocked, ephemeral: true, allowedMentions: AllowedMentions.None);
             return;
         }
-        characters.Add(group.GuildId, Context.User.Id, values[0], signup.Scope(group));
+        characters.Add(group.GuildId, Context.User.Id, CharacterStore.Split(values[0]).Name, signup.Scope(group));
         var result = await signup.JoinAsync(group, Context.User.Id, Enum.Parse<SlotRole>(role), values[0]);
         var controls = profile.Controls(group, Context.User.Id);
         await Component.UpdateAsync(m =>
