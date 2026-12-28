@@ -34,6 +34,7 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             .Concat(tickets.GetAllTickets(guild.Id).SelectMany(t => new[] { t.TextChannelId, t.VoiceChannelId }))
             .Concat(lfg.Groups.Values.Where(g => g.GuildId == guild.Id).Select(g => g.VoiceChannelId ?? 0))
             .Append(prefs.Get(guild.Id).MediaChannelId ?? 0)
+            .Append(prefs.Get(guild.Id).ShotsChannelId ?? 0)
             .ToHashSet();
         return guild.Channels
             // Канал незнакомого Discord.Net типа — просто SocketGuildChannel: расчёт прав для него падает с «Unknown channel type»

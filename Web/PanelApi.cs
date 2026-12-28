@@ -92,8 +92,10 @@ public static partial class PanelApi
         MapPreviews(textsGroup, ticketsGroup);
         MapMember(guild.MapGroup("/me").AddEndpointFilter(RequireMember));
         MapMemberGuild(guild.MapGroup("/me").AddEndpointFilter(RequireMember));
+        MapScreenshots(guild.MapGroup("/me").AddEndpointFilter(RequireMember));
         MapMemberArmory(guild.MapGroup("/me").AddEndpointFilter(RequireMember));
         MapMemberRoles(guild.MapGroup("/member-roles").AddEndpointFilter(Require(PanelPermissions.Settings)));
+        MapScreenshotSettings(guild.MapGroup("/lfg").AddEndpointFilter(Require(PanelPermissions.Lfg)));
         MapLfgExtra(guild.MapGroup("/lfg").AddEndpointFilter(Require(PanelPermissions.Lfg)));
         MapGuildTools(guild.MapGroup("/lfg").AddEndpointFilter(Require(PanelPermissions.Lfg)),
             guild.MapGroup("/guild").AddEndpointFilter(Require(PanelPermissions.Guild)),

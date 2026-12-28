@@ -237,7 +237,7 @@ public static partial class PanelApi
         // Мои персонажи выбранного проекта (?project=key, пусто — по умолчанию): класс, GS, заметка
         g.MapGet("/characters", (ulong guildId, string? project, ClaimsPrincipal user, DiscordSocketClient client, CharacterStore characters,
             LfgProfileService profiles, LfgNotifyStore notify, LfgProjectStore projects, [FromServices] GuildPrefsStore prefs,
-            [FromServices] ArmorySyncService armory) =>
+            [FromServices] ArmorySyncService armory, [FromServices] ScreenshotService shots) =>
         {
             if (client.GetGuild(guildId) is not { } guild) return GuildNotFound();
             var me = user.UserId()!.Value;
@@ -277,11 +277,13 @@ public static partial class PanelApi
                         gsLocked = armory.GsLocked(guildId, info),
                         race = info?.Race,
                         serverId = info?.ServerId,
+                        shots = info?.Shots?.Count ?? 0,
                         builds = (info?.Builds ?? []).Select(b => new
                         {
                             id = b.Id, name = b.Name, label = LfgSignupService.BuildLabel(guild, b),
                             classRoleId = b.ClassRoleId.ToString(), classRoleId2 = b.ClassRoleId2.ToString(),
-                            gs = b.Gs, gsUpdated = b.GsUpdatedAt?.ToUnixTimeMilliseconds()
+                            gs = b.Gs, gsUpdated = b.GsUpdatedAt?.ToUnixTimeMilliseconds(),
+                            shots = b.Shots?.Count ?? 0
                         })
                     };
                 }),
@@ -294,6 +296,9 @@ public static partial class PanelApi
                 // Проект с билдами: класс и GS — у билда
                 hasBuilds = current?.HasBuilds == true,
                 maxBuilds = CharacterStore.MaxBuilds,
+                maxShots = CharacterStore.MaxShots,
+                // Скриншоты: пока админ не выбрал канал, загрузки нет
+                shotsReady = shots.Channel(guildId) is not null,
                 maxBuildName = CharacterStore.MaxBuildNameLength,
                 maxCharacters = CharacterStore.MaxPerUser,
                 maxComment = CharacterStore.MaxCommentLength
@@ -344,11 +349,13 @@ public static partial class PanelApi
             DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects) =>
             SaveBuildAsync(guildId, name, id, project, body, user, client, characters, profiles, projects));
         g.MapDelete("/characters/{name}/builds/{id}", async (ulong guildId, string name, string id, string? project, ClaimsPrincipal user,
-            DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects) =>
+            DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects, [FromServices] ScreenshotService shots) =>
         {
             if (CharacterScope(guildId, project, user, client, projects) is not { } scope) return Error("You don't have the role of this project.");
             var me = user.UserId()!.Value;
+            var pictures = characters.Shots(guildId, me, name, id, scope.Value) ?? [];
             if (!characters.RemoveBuild(guildId, me, name, id, scope.Value)) return Error("Build not found.");
+            await shots.DeleteFilesAsync(guildId, pictures);
             return Results.Ok(new { groupsUpdated = await profiles.RefreshCharacterAsync(guildId, me, name, scope.Value) });
         });
 
@@ -366,11 +373,15 @@ public static partial class PanelApi
             return Results.Ok(new { groupsUpdated = groups });
         });
 
-        g.MapDelete("/characters/{name}", (ulong guildId, string name, string? project, ClaimsPrincipal user, DiscordSocketClient client,
-            CharacterStore characters, LfgProjectStore projects) =>
+        g.MapDelete("/characters/{name}", async (ulong guildId, string name, string? project, ClaimsPrincipal user, DiscordSocketClient client,
+            CharacterStore characters, LfgProjectStore projects, [FromServices] ScreenshotService shots) =>
         {
             if (CharacterScope(guildId, project, user, client, projects) is not { } scope) return Error("You don't have the role of this project.");
-            return characters.Remove(guildId, user.UserId()!.Value, name, scope.Value) ? Results.Ok() : Error("Character not found.");
+            var me = user.UserId()!.Value;
+            var pictures = characters.GetInfo(guildId, me, name, scope.Value)?.AllShots ?? [];
+            if (!characters.Remove(guildId, me, name, scope.Value)) return Error("Character not found.");
+            await shots.DeleteFilesAsync(guildId, pictures);
+            return Results.Ok();
         });
 
         // Сводка сервера для главной участника (только числа, без подробностей)

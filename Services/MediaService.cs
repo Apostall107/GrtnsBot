@@ -303,7 +303,8 @@ public sealed class MediaService(DiscordSocketClient client, GuildPrefsStore pre
         return sb.ToString();
     }
 
-    private static string? Sniff(byte[] d) =>
+    /// <summary>Расширение картинки по её содержимому (null — не PNG/JPG/GIF/WebP).</summary>
+    public static string? Sniff(byte[] d) =>
         d.Length < 12 ? null
         : d[0] == 0x89 && d[1] == 0x50 ? ".png"
         : d[0] == 0xFF && d[1] == 0xD8 ? ".jpg"

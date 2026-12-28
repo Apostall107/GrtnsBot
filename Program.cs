@@ -82,6 +82,7 @@ builder.Services.AddSingleton<RecurringLfgStore>();
 builder.Services.AddSingleton<AnnouncementStore>();
 builder.Services.AddSingleton<AnnouncementTemplateStore>();
 builder.Services.AddSingleton<MediaService>();
+builder.Services.AddSingleton<ScreenshotService>();
 builder.Services.AddSingleton<AnnouncementService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AnnouncementService>());
 builder.Services.AddHostedService<BotService>();

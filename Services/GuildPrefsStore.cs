@@ -54,6 +54,8 @@ public sealed class GuildPrefs
 
     /// <summary>Служебный канал медиатеки: картинки и гифки для постов лежат там вложениями (на сервере бота — ничего).</summary>
     public ulong? MediaChannelId { get; set; }
+    /// <summary>Закрытый канал для скриншотов персонажей и билдов (null — загрузка выключена).</summary>
+    public ulong? ShotsChannelId { get; set; }
     /// <summary>Быстрый поиск на сайте (Ctrl+K) ищет людей только с этими ролями; пусто — всех участников.</summary>
     public List<ulong> SearchRoleIds { get; set; } = [];
     /// <summary>Пасхалка-маскот на сайте: в среднем раз в столько минут (0 — выключен).</summary>
