@@ -20,6 +20,22 @@ public sealed class LfgProject
     public bool HasBuilds { get; set; }
 }
 
+/// <summary>Гайд к классу или паре классов (порядок не важен): тред Discord или одно сообщение канала.</summary>
+public sealed record ClassGuide
+{
+    public string Id { get; init; } = IdGen.New();
+    public ulong ClassRoleId { get; init; }
+    public ulong? ClassRoleId2 { get; init; }
+    public ulong ChannelId { get; init; }
+    public ulong? MessageId { get; init; }
+    /// <summary>Название треда на момент привязки.</summary>
+    public string Title { get; init; } = "";
+
+    public bool SameClasses(ClassGuide other) =>
+        (ClassRoleId == other.ClassRoleId && ClassRoleId2 == other.ClassRoleId2) ||
+        (ClassRoleId == other.ClassRoleId2 && ClassRoleId2 == other.ClassRoleId);
+}
+
 public sealed class GuildLfgSetup
 {
     public List<LfgProject> Projects { get; set; } = [];
@@ -37,6 +53,8 @@ public sealed class GuildLfgSetup
     public Dictionary<string, ulong> VoiceCategories { get; set; } = new();
     /// <summary>Куда автоматически дублировать посты сборов (текстовые и голосовые каналы): "" — общий список, иначе ключ проекта.</summary>
     public Dictionary<string, List<ulong>> AutoMirrors { get; set; } = new();
+    /// <summary>Гайды к классам: ключ проекта ("" — сервер без проектов).</summary>
+    public Dictionary<string, List<ClassGuide>> Guides { get; set; } = new();
 }
 
 /// <summary>data/lfg-setup.json — проекты, проект по умолчанию, иконки классов (по серверам).</summary>
@@ -130,6 +148,35 @@ public sealed class LfgProjectStore
         {
             Guild(guildId).DefaultKey = key;
             Write();
+        }
+    }
+
+    public IReadOnlyList<ClassGuide> Guides(ulong guildId, string? projectKey)
+    {
+        lock (_lock) return Guild(guildId).Guides.TryGetValue(projectKey ?? "", out var list) ? list.ToList() : [];
+    }
+
+    /// <summary>Добавить гайд; у тех же классов уже есть — заменить.</summary>
+    public void SaveGuide(ulong guildId, string? projectKey, ClassGuide guide)
+    {
+        lock (_lock)
+        {
+            var all = Guild(guildId).Guides;
+            if (!all.TryGetValue(projectKey ?? "", out var list)) all[projectKey ?? ""] = list = [];
+            var at = list.FindIndex(g => g.SameClasses(guide));
+            if (at < 0) list.Add(guide);
+            else list[at] = guide with { Id = list[at].Id };
+            Write();
+        }
+    }
+
+    public bool RemoveGuide(ulong guildId, string? projectKey, string id)
+    {
+        lock (_lock)
+        {
+            if (!Guild(guildId).Guides.TryGetValue(projectKey ?? "", out var list) || list.RemoveAll(g => g.Id == id) == 0) return false;
+            Write();
+            return true;
         }
     }
 

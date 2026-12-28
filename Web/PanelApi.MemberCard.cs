@@ -35,6 +35,7 @@ public static partial class PanelApi
                 name = c.Name,
                 project = ProjectName(c.Scope),
                 classRole = c.Info?.ClassRoleId is { } cr ? Role(guild, cr) : null,
+                classRole2 = c.Info?.Build is { } b2 ? Role(guild, b2.ClassRoleId2) : null,
                 build = c.Info?.Build is { } b ? LfgSignupService.BuildLabel(guild, b) : null,
                 buildId = c.Info?.Build?.Id,
                 shots = c.Info?.ShotCount ?? 0,
