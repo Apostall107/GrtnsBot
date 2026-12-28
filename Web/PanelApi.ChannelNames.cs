@@ -57,6 +57,8 @@ public static partial class PanelApi
                     channels = p.Channels.ToDictionary(x => x.Key.ToString(), x => new { name = x.Value.Name, on = x.Value.On })
                 }),
                 activeId = data.ActiveId,
+                activeSince = data.ActiveSince?.ToUnixTimeMilliseconds(),
+                differs = service.Differs(guild, data),
                 autoSwitch = data.AutoSwitch,
                 byDateId = service.ByDate(data)?.Id,
                 zone = time.ZoneName,
@@ -153,7 +155,7 @@ public static partial class PanelApi
                 if (d.Find(presetId) is not { } p) return Error("Preset not found.");
                 if (p.IsDefault) return Error("The Default preset can't be deleted.");
                 d.Presets.Remove(p);
-                if (d.ActiveId == p.Id) d.ActiveId = null;
+                if (d.ActiveId == p.Id) d.SetActive(null);
                 if (d.PreviousActiveId == p.Id) d.PreviousActiveId = null;
                 return null;
             });

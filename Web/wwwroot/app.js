@@ -9297,7 +9297,14 @@ async function pageChannelNames(main) {
       const el = editorBox.querySelector(`[data-current="${c.id}"]`);
       if (el && el.textContent !== c.name) el.textContent = el.title = c.name;
     }
+    drawTabs();
     const waiting = data.queue.filter(q => q.at);
+    const differs = h("button", { class: "badge wait names-differs", title: "Someone renamed them in Discord, or the preset was edited after it was applied. Click to see the list." },
+      `${data.differs} channel${data.differs === 1 ? " differs" : "s differ"} from it`);
+    differs.addEventListener("click", async () => {
+      const changes = await act(differs, () => gApi("GET", `/channel-names/presets/${data.activeId}/preview`));
+      if (changes) namesChangesDialog(`Return these names to “${nameOf(data.activeId)}”?`, changes, `/channel-names/presets/${data.activeId}/apply`);
+    });
     const undo = h("button", { class: "btn secondary" }, icon("undo-2", 14), `Put the previous names back (${data.undo})`);
     undo.addEventListener("click", async () => {
       if (!await confirmDialog("Put the previous names back?", `Channels to rename: ${data.undo}. They get the names they had before the last change.`, "Put back", false)) return;
@@ -9311,7 +9318,8 @@ async function pageChannelNames(main) {
     });
     statusBox.replaceChildren(h("div", { class: "card" },
       h("div", { class: "row names-status" },
-        h("div", {}, data.activeId ? ["Last applied: ", h("b", {}, nameOf(data.activeId))] : "No preset has been applied yet"),
+        h("div", {}, data.activeId ? ["Active now: ", h("b", {}, nameOf(data.activeId)), data.activeSince ? ` since ${fmtDate(data.activeSince)}` : null] : "No preset is active"),
+        data.differs ? differs : null,
         data.queue.length ? h("span", { class: "badge wait" }, `Renaming, ${data.queue.length} left`) : null,
         h("div", { class: "row names-back" }, data.undo ? undo : null,
           data.snapshots.length ? h("button", { class: "btn secondary", onclick: () => namesSnapshotsDialog(data.snapshots) }, icon("archive", 14), `Snapshots (${data.snapshots.length})`) : null)),
@@ -9343,8 +9351,12 @@ async function pageChannelNames(main) {
     name.focus();
   }
 
-  const tabs = h("div", { class: "tabs" }, data.presets.map(p => h("button", { class: `btn secondary${p === preset ? " active-tab" : ""}`,
-    onclick: async () => { if (await leavePage()) open(p.id); } }, p.scheduled ? icon("calendar", 14) : null, p.name)),
+  const tabs = h("div", { class: "tabs" });
+  // The opened preset is violet, the one that is active on the server is green with a badge
+  const drawTabs = () => tabs.replaceChildren(...data.presets.map(p => h("button", {
+    class: `btn secondary${p.id === preset.id ? " active-tab" : ""}${p.id === data.activeId ? " names-active" : ""}`,
+    onclick: async () => { if (await leavePage()) open(p.id); } }, p.scheduled ? icon("calendar", 14) : null, p.name,
+    p.id === data.activeId ? h("span", { class: "badge ok" }, "Active") : null)),
     h("button", { class: "btn ghost", onclick: async () => { if (await leavePage()) newPresetDialog(); } }, icon("plus", 14), "New preset"));
 
   // ----- The chosen preset -----
@@ -10389,6 +10401,7 @@ const HELP = {
       "**New preset** → fill in names → **Preview and apply**. An empty field means the channel isn't renamed.",
       "The switch of a channel or a whole group turns it off for this preset. Turning a group off closes it and moves it down the page, the switches inside it are kept.",
       "In **Default** the switches choose which channels and groups are on in a new preset. Going back to Default restores all names. Presets made earlier don't change.",
+      "The preset that is on the server now is marked **Active**. If channels were renamed by hand or the preset was edited later, the top of the page shows how many names differ.",
       "**Snapshots** keeps all names before every change, the last 10. Any of them can be put back.",
       "**Add new channels** appears when the server has channels the presets don't know. Saved names are not changed.",
       "Names changed in an applied preset reach Discord after **Preview and apply**."
