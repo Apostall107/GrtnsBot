@@ -10907,9 +10907,20 @@ async function guildCalendar(holder, path = "/guild/calendar", forMember = false
     })) : emptyState("calendar", "Nothing planned", "Groups with a start time and recurring groups appear here.")));
 }
 
-/** Sortable table: cols = [[title, value(row) for sorting, render(row)]]. */
-function sortTable(rows, cols, initial = 0, desc = true) {
+/** Sortable table: cols = [[title, value(row) for sorting, render(row)]].
+ *  group = { key(row), head(rows), match(row) }: rows of one key stay together under a head row, rows that don't match are dimmed;
+ *  groups go in the order of their best matching row. */
+function sortTable(rows, cols, initial = 0, desc = true, group = null) {
   let by = initial, down = desc;
+  const row = (r, cls = null) => h("tr", { class: cls }, cols.map(c => h("td", {}, c[2](r))));
+  const grouped = sorted => {
+    const groups = new Map();
+    for (const r of sorted) if (group.match(r)) groups.set(group.key(r), []);
+    for (const r of sorted) groups.get(group.key(r))?.push(r);
+    return [...groups.values()].flatMap(list => [
+      h("tr", { class: "owner-group" }, h("td", { colspan: String(cols.length) }, group.head(list))),
+      ...list.map(r => row(r, group.match(r) ? "owner-char" : "owner-char dim"))]);
+  };
   const wrap = h("div", { class: "table-wrap" });
   const draw = () => {
     const sorted = rows.slice().sort((a, b) => {
@@ -10920,10 +10931,41 @@ function sortTable(rows, cols, initial = 0, desc = true) {
     wrap.replaceChildren(h("table", { class: "table" },
       h("thead", {}, h("tr", {}, cols.map(([title], i) => h("th", { class: "sortable", onclick: () => { if (by === i) down = !down; else { by = i; down = true; } draw(); } },
         title, by === i ? (down ? " ▾" : " ▴") : "")))),
-      h("tbody", {}, sorted.map(r => h("tr", {}, cols.map(c => h("td", {}, c[2](r))))))));
+      h("tbody", {}, group ? grouped(sorted) : sorted.map(r => row(r)))));
   };
   draw();
   return wrap;
+}
+
+/** Roster switch: a flat list of characters or characters under their owners. One choice for the admin and the member roster. */
+function rosterViewSwitch(onChange) {
+  const box = h("div", { class: "seg roster-view", role: "group", "aria-label": "Show as" });
+  const draw = () => box.replaceChildren(...[["characters", "swords", "Characters"], ["owners", "users", "Owners"]].map(([k, ic, label]) =>
+    h("button", { type: "button", class: `seg-btn${rosterView() === k ? " active" : ""}`, "aria-pressed": String(rosterView() === k),
+      onclick: () => { store.set("gb.rosterView", k); draw(); onChange(); } }, icon(ic, 15), label)));
+  draw();
+  return box;
+}
+function rosterView() { return store.get("gb.rosterView") === "owners" ? "owners" : "characters"; }
+
+/** Roster table in the chosen view. Owners: everyone with a matching character, with all their characters from `all`
+ *  (the ones the filters don't match are dimmed), so nobody has to be searched for by hand. */
+function rosterTable(rows, all, cols, projects) {
+  if (rosterView() !== "owners") return sortTable(rows, cols, cols.findIndex(c => c[0] === "GS"));
+  const matched = new Set(rows);
+  const names = new Map(projects.map(p => [p.key, p.name]));
+  const mixed = new Set(all.map(r => r.project)).size > 1;
+  const own = cols.filter(c => c[0] !== "Member").map(c => c[0] === "Character" && mixed
+    ? [c[0], c[1], r => h("span", { class: "owner-char-name" }, c[2](r), names.has(r.project) ? h("span", { class: "chip" }, names.get(r.project)) : null)] : c);
+  return sortTable(all, own, own.findIndex(c => c[0] === "GS"), true, {
+    key: r => r.member.id,
+    match: r => matched.has(r),
+    head: list => {
+      const hits = list.filter(r => matched.has(r)).length;
+      return h("span", { class: "owner-head" }, member(list[0].member), h("span", { class: "muted small" },
+        `${list.length} character${list.length === 1 ? "" : "s"}${hits < list.length ? ` · ${hits} match${hits === 1 ? "es" : ""} the filters` : ""}`));
+    }
+  });
 }
 
 async function guildAttendance(holder) {
@@ -11007,7 +11049,7 @@ async function guildRoster(holder) {
     const players = new Set(rows.map(r => r.member.id)).size;
     body.replaceChildren(h("p", { class: "muted small" }, `${rows.length} character(s) of ${players} member(s). `,
       "The group-role filter uses the class (LFG → Classes: DD / Tank / Sup). GS older than 14 days is marked ⏳."),
-      rows.length ? sortTable(rows, [
+      rows.length ? rosterTable(rows, d.characters.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
         ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
         ["Class", r => r.classRole ? r.classRole.name : "", r => r.classRole ? h("span", { class: "row", style: "gap:4px" }, classMark(r) || null, r.classRole.name) : h("span", { class: "muted" }, "—")],
@@ -11018,13 +11060,13 @@ async function guildRoster(holder) {
         ["Combat power", r => r.armory ? r.armory.combatPower ?? 0 : -1, armoryCell],
         ["On server since", r => r.joined, r => r.joined ? new Date(r.joined).toLocaleDateString() : "—"],
         ["Last active", r => r.lastActive, r => r.lastActive ? fmtRelative(r.lastActive) : h("span", { class: "muted small", title: `Activity is tracked since ${new Date(d.trackingSince).toLocaleDateString()}` }, "no data")]
-      ], 5) : emptyState("users", "Nobody matches", "Change the filters."));
+      ], d.projects) : emptyState("users", "Nobody matches", "Change the filters."));
   };
   project.addEventListener("change", () => { fillClasses(); draw(); });
   for (const el of [role, cls, onlyHere, srv, leg]) el.addEventListener("change", draw);
   for (const el of [minGs, minCp, search]) el.addEventListener("input", draw);
   fillClasses();
-  holder.replaceChildren(h("div", { class: "card" },
+  holder.replaceChildren(h("div", { class: "card" }, rosterViewSwitch(draw),
     h("div", { class: "row", style: "margin-bottom:10px;flex-wrap:wrap" }, d.projects.length ? project : null, role, cls, srv, leg, minGs, minCp, search,
       h("label", { class: "toggle-line" }, onlyHere, h("span", {}, "Only members on the server"))), body));
   draw();
@@ -11165,7 +11207,7 @@ function memberRoster(holder, guild) {
       (!leg.value || (c.armory && c.armory.legion) === leg.value) &&
       (!q || c.character.toLowerCase().includes(q) || c.member.name.toLowerCase().includes(q)));
     body.replaceChildren(h("p", { class: "muted small" }, `${rows.length} character(s). Find a tank or a healer for your group.`),
-      rows.length ? sortTable(rows, [
+      rows.length ? rosterTable(rows, list.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
         ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
         ["Class", r => r.classRole ? r.classRole.name : "", r => r.classRole ? h("span", { class: "row", style: "gap:4px" }, classMark(r) || null, r.classRole.name) : h("span", { class: "muted" }, "—")],
@@ -11173,7 +11215,7 @@ function memberRoster(holder, guild) {
         ["Legion", r => (r.armory && r.armory.legion) || "", r => r.armory && r.armory.legion ? h("span", { class: "chip legion" }, icon("shield", 12), r.armory.legion) : h("span", { class: "muted" }, "—")],
         ["GS", r => r.gs, r => r.gs == null ? h("span", { class: "muted" }, "—") : String(r.gs)],
         ["Combat power", r => r.armory ? r.armory.combatPower ?? 0 : -1, armoryCell]
-      ], 5) : emptyState("users", "Nobody matches", "Change the filters."));
+      ], guild.projects) : emptyState("users", "Nobody matches", "Change the filters."));
   };
   project.addEventListener("change", () => { fillClasses(); draw(); });
   role.addEventListener("change", draw);
@@ -11183,7 +11225,7 @@ function memberRoster(holder, guild) {
   for (const el of [minGs, minCp, search]) el.addEventListener("input", draw);
   fillClasses();
   drawTabs();
-  holder.replaceChildren(h("div", { class: "card" }, tabsBox,
+  holder.replaceChildren(h("div", { class: "card" }, tabsBox, rosterViewSwitch(draw),
     h("div", { class: "row", style: "margin-bottom:10px;flex-wrap:wrap" }, role, cls, srv, leg, minGs, minCp, search), body,
     h("p", { class: "muted small", style: "margin-top:8px" }, "Only projects you have access to are shown.")));
   draw();

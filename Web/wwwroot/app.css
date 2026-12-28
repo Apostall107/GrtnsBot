@@ -3322,3 +3322,15 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
   .names-row > input:not([type=checkbox]) { grid-column: 1 / -1; }
   .names-back { margin-left: 0; }
 }
+
+/* Roster grouped by owner */
+.seg.roster-view { width: fit-content; max-width: 100%; margin: 0 0 12px; }
+.table tr.owner-group td { background: rgba(139, 108, 255, .07); font-weight: 600; }
+.owner-head, .owner-char-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.table tr.owner-char td:first-child { padding-left: 26px; }
+.table tr.owner-char.dim td { opacity: .5; }
+@container (max-width: 640px) {
+  .table tr.owner-group td { padding: 8px 10px; border-radius: 8px; }
+  .table tr.owner-char { padding-left: 12px; }
+  .table tr.owner-char td:first-child { padding-left: 0; }
+}
