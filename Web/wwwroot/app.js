@@ -5016,7 +5016,7 @@ function projectDialog(p) {
     h("div", { class: "field" }, h("label", {}, "Required role (any of) — empty = everyone"), roles.el),
     h("div", { class: "pref-row" }, h("div", { class: "grow" }, h("b", {}, "Characters have builds"),
       h("div", { class: "muted small" }, "For games like Where Winds Meet: one character, several builds. A build is two classes with its own GS; members sign up with a build.")), builds),
-    p && p.isDefault ? h("p", { class: "muted small" }, "⭐ Default project: it holds the characters, groups and panels made before projects. It stays the default (it can be renamed).") : null,
+    p && p.isDefault ? h("p", { class: "muted small" }, "⭐ Default project: it holds the characters, groups and panels made before projects. It stays the default (it can be renamed).") : "",
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), save));
   d.showModal();
 }
