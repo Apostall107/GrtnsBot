@@ -99,7 +99,7 @@ public static partial class PanelApi
             var allowedKeys = allowedProjects.Select(x => x.Key).ToHashSet();
             bool Allowed(string? key) => key is null || allowedKeys.Contains(key) || allowedProjects.Count == 0 && projects.GetProjects(guildId).Count == 0;
 
-            var roster = characters.All(guildId)
+            var roster = characters.AllPlays(guildId, scope => projects.HasBuilds(guildId, scope))
                     .Where(c => OnServer(guild, c.UserId) && Allowed(c.Scope ?? def))
                     .Select(c =>
                     {
@@ -112,8 +112,10 @@ public static partial class PanelApi
                             project = key,
                             classRole = classId is { } id ? Role(guild, id) : null,
                             classIcon = classId is { } ci ? projects.ClassIcon(guildId, guild.GetRole(ci), key) : null,
-                            slotRoles = classId is { } sid && projects.EffectiveClassSlotRoles(guildId, key).TryGetValue(sid, out var sr)
-                                ? sr.Select(r => r.ToString()).ToList() : [],
+                            classRole2 = c.Info?.Build is { } b2 ? Role(guild, b2.ClassRoleId2) : null,
+                            classIcon2 = c.Info?.Build is { } b3 ? projects.ClassIcon(guildId, guild.GetRole(b3.ClassRoleId2), key) : null,
+                            build = c.Info?.Build is { } b ? LfgSignupService.BuildLabel(guild, b) : null,
+                            slotRoles = projects.SlotRolesOf(guildId, key, c.Info?.ClassIds ?? [], out _).Select(r => r.ToString()).ToList(),
                             gs = c.Info?.Gs,
                             armory = ArmoryDto(c.Info?.Armory),
                             server = c.Info?.Armory?.ServerName ?? OfficialArmory.ServerName(c.Info?.ServerId),

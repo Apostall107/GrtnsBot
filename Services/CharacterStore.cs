@@ -1,7 +1,26 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 
 namespace LfgBot.Services;
+
+/// <summary>
+/// Билд персонажа (проекты с <see cref="LfgProject.HasBuilds"/>, например WWM): два класса и свой GS.
+/// Порядок классов не важен: A + B и B + A — одна и та же пара (<see cref="SamePair"/>).
+/// </summary>
+public sealed record CharacterBuild
+{
+    public string Id { get; init; } = "";
+    public string? Name { get; init; }
+    public ulong ClassRoleId { get; init; }
+    public ulong ClassRoleId2 { get; init; }
+    public int? Gs { get; init; }
+    public DateTimeOffset? GsUpdatedAt { get; init; }
+
+    public bool SamePair(CharacterBuild other) =>
+        (ClassRoleId == other.ClassRoleId && ClassRoleId2 == other.ClassRoleId2) ||
+        (ClassRoleId == other.ClassRoleId2 && ClassRoleId2 == other.ClassRoleId);
+}
 
 /// <summary>Класс (роль сервера, которая есть у игрока) и заметка к персонажу.</summary>
 public sealed class CharacterInfo
@@ -17,14 +36,31 @@ public sealed class CharacterInfo
     /// <summary>Фракция персонажа (1 — Elyos, 2 — Asmodians) и сервер (ID с официального сайта).</summary>
     public int? Race { get; set; }
     public int? ServerId { get; set; }
+    /// <summary>Билды персонажа (null — нет). Показываются только в проектах, где билды включены.</summary>
+    public List<CharacterBuild>? Builds { get; set; }
 
-    public bool IsEmpty => ClassRoleId is null && Comment is null && Gs is null && Armory is null && Race is null && ServerId is null;
+    /// <summary>Билд, с которым персонаж играет (только в результате <see cref="CharacterStore.GetPlay"/>): класс и GS — его.</summary>
+    [JsonIgnore] public CharacterBuild? Build { get; set; }
+    /// <summary>Классы: один у персонажа, два у билда.</summary>
+    [JsonIgnore] public IReadOnlyList<ulong> ClassIds =>
+        Build is { } b ? [b.ClassRoleId, b.ClassRoleId2] : ClassRoleId is { } id ? [id] : [];
+
+    public bool IsEmpty => ClassRoleId is null && Comment is null && Gs is null && Armory is null && Race is null && ServerId is null &&
+                           Builds is not { Count: > 0 };
 
     public CharacterInfo Copy() => new()
     {
         ClassRoleId = ClassRoleId, Comment = Comment, Gs = Gs, GsUpdatedAt = GsUpdatedAt, Race = Race, ServerId = ServerId,
-        Armory = Armory is null ? null : Armory with { }
+        Armory = Armory is null ? null : Armory with { }, Builds = Builds?.ToList(), Build = Build
     };
+
+    /// <summary>Копия с классом и GS билда.</summary>
+    public CharacterInfo With(CharacterBuild build)
+    {
+        var info = Copy();
+        (info.Build, info.ClassRoleId, info.Gs, info.GsUpdatedAt) = (build, build.ClassRoleId, build.Gs, build.GsUpdatedAt);
+        return info;
+    }
 }
 
 /// <summary>Персонаж в официальной оружейной: ID, сервер и данные последней синхронизации.</summary>
@@ -45,7 +81,11 @@ public sealed record ArmoryLink
 }
 
 /// <summary>Персонаж сервера для ростера: владелец, проект (scope), имя и профиль.</summary>
-public sealed record RosterCharacter(ulong UserId, string? Scope, string Name, CharacterInfo? Info);
+public sealed record RosterCharacter(ulong UserId, string? Scope, string Name, CharacterInfo? Info)
+{
+    /// <summary>Значение для меню и запросов: имя, у билда — имя и билд.</summary>
+    public string Pick => CharacterStore.Pick(Name, Info?.Build?.Id);
+}
 
 /// <summary>
 /// Сохранённые ники персонажей пользователя на сервере (data/characters.json)
@@ -58,6 +98,8 @@ public sealed class CharacterStore
     // В выпадающем списке максимум 25 пунктов, один занят «Новым персонажем»
     public const int MaxPerUser = 24;
     public const int MaxNameLength = 32;
+    public const int MaxBuilds = 10;
+    public const int MaxBuildNameLength = 30;
 
     // Компактный JSON: синхронизация с официальным армори обновляет персонажей часто
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
@@ -84,6 +126,80 @@ public sealed class CharacterStore
 
     private static string InfoKey(ulong guildId, ulong userId, string name, string? scope = null) =>
         $"{Key(guildId, userId, scope)}:{name.Trim().ToLowerInvariant()}";
+
+    // Выбор «персонаж + билд» одной строкой: "Имя`билд". Обратной кавычки в именах не бывает (см. Add)
+    public static string Pick(string name, string? buildId) => buildId is null ? name : $"{name}`{buildId}";
+
+    public static (string Name, string? BuildId) Split(string pick)
+    {
+        var at = pick.LastIndexOf('`');
+        return at < 0 ? (pick, null) : (pick[..at], pick[(at + 1)..]);
+    }
+
+    /// <summary>Профиль для игры: у выбора с билдом класс и GS — билда. Билда больше нет — профиль самого персонажа.</summary>
+    public CharacterInfo? GetPlay(ulong guildId, ulong userId, string? pick, string? scope = null)
+    {
+        if (string.IsNullOrWhiteSpace(pick)) return null;
+        var (name, buildId) = Split(pick);
+        var info = GetInfo(guildId, userId, name, scope);
+        return buildId is not null && info?.Builds?.Find(b => b.Id == buildId) is { } build ? info.With(build) : info;
+    }
+
+    /// <summary>Чем может играть персонаж: каждый его билд, а без билдов — он сам.</summary>
+    public IReadOnlyList<string> Picks(ulong guildId, ulong userId, string name, string? scope = null) =>
+        GetInfo(guildId, userId, name, scope)?.Builds is { Count: > 0 } builds ? builds.Select(b => Pick(name, b.Id)).ToList() : [name];
+
+    /// <summary>Добавить (Id пустой) или изменить билд. null — успех, иначе текст ошибки.</summary>
+    public string? SaveBuild(ulong guildId, ulong userId, string name, CharacterBuild build, out string id, string? scope = null)
+    {
+        id = build.Id;
+        var title = build.Name?.Replace("`", "").Trim();
+        if (title is { Length: > MaxBuildNameLength }) title = title[..MaxBuildNameLength];
+        build = build with { Name = string.IsNullOrEmpty(title) ? null : title, Gs = build.Gs is { } v ? Math.Clamp(v, 0, 99999) : null };
+        if (build.ClassRoleId == build.ClassRoleId2) return Tx.Get(guildId, "char.buildClasses");
+        lock (_lock)
+        {
+            if (!_data.TryGetValue(Key(guildId, userId, scope), out var list) || !list.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                return Tx.Get(guildId, "char.notFound");
+            var key = InfoKey(guildId, userId, name, scope);
+            if (!_info.TryGetValue(key, out var info)) info = new CharacterInfo();
+            var builds = info.Builds?.ToList() ?? [];
+            if (builds.Any(b => b.Id != build.Id && b.SamePair(build) && string.Equals(b.Name, build.Name, StringComparison.OrdinalIgnoreCase)))
+                return Tx.Get(guildId, "char.buildDuplicate");
+            build = build with { GsUpdatedAt = build.Gs is null ? null : DateTimeOffset.UtcNow };
+            if (build.Id.Length == 0)
+            {
+                if (builds.Count >= MaxBuilds) return Tx.Get(guildId, "char.buildLimit", ("max", MaxBuilds));
+                build = build with { Id = Models.IdGen.New() };
+                builds.Add(build);
+            }
+            else
+            {
+                var at = builds.FindIndex(b => b.Id == build.Id);
+                if (at < 0) return Tx.Get(guildId, "char.buildNotFound");
+                builds[at] = build;
+            }
+            id = build.Id;
+            info.Builds = builds;
+            _info[key] = info;
+            SaveInfo();
+            return null;
+        }
+    }
+
+    public bool RemoveBuild(ulong guildId, ulong userId, string name, string buildId, string? scope = null)
+    {
+        lock (_lock)
+        {
+            var key = InfoKey(guildId, userId, name, scope);
+            if (!_info.TryGetValue(key, out var info) || info.Builds?.Any(b => b.Id == buildId) != true) return false;
+            var left = info.Builds.Where(b => b.Id != buildId).ToList();
+            info.Builds = left.Count > 0 ? left : null;
+            if (info.IsEmpty) _info.Remove(key);
+            SaveInfo();
+            return true;
+        }
+    }
 
     /// <summary>Класс и заметка персонажа (null — не заданы).</summary>
     public CharacterInfo? GetInfo(ulong guildId, ulong userId, string? name, string? scope = null)
@@ -117,17 +233,27 @@ public sealed class CharacterStore
         }
     }
 
-    /// <summary>GS персонажа: null — убрать.</summary>
+    /// <summary>GS персонажа (name с билдом — GS этого билда): null — убрать.</summary>
     /// <param name="confirm">Обновить дату, даже если GS не изменился («GS актуален»).</param>
     /// <param name="fromArmory">Значение из официальной оружейной. Иначе GS привязанного персонажа не меняется.</param>
     /// <returns>false — GS этого персонажа берётся из оружейной, вручную не меняется.</returns>
     public bool SetGs(ulong guildId, ulong userId, string name, int? gs, string? scope = null, bool confirm = false, bool fromArmory = false)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
+        (name, var buildId) = Split(name);
         lock (_lock)
         {
             var key = InfoKey(guildId, userId, name, scope);
             if (!_info.TryGetValue(key, out var info)) info = new CharacterInfo();
+            if (buildId is not null)
+            {
+                if (info.Builds?.FindIndex(b => b.Id == buildId) is not ({ } at and >= 0)) return false;
+                var builds = info.Builds.ToList();
+                builds[at] = builds[at] with { Gs = gs is { } g ? Math.Clamp(g, 0, 99999) : null, GsUpdatedAt = DateTimeOffset.UtcNow };
+                info.Builds = builds;
+                SaveInfo();
+                return true;
+            }
             if (!fromArmory && GsFromArmory(guildId, info)) return false;
             var value = gs is { } v ? Math.Clamp(v, 0, 99999) : (int?)null;
             if (confirm || value != info.Gs || info.GsUpdatedAt is null) info.GsUpdatedAt = DateTimeOffset.UtcNow;
@@ -199,6 +325,11 @@ public sealed class CharacterStore
             return result;
         }
     }
+
+    /// <summary>То же, но в проектах с билдами — строка на каждый билд (класс и GS — билда).</summary>
+    public IReadOnlyList<RosterCharacter> AllPlays(ulong guildId, Func<string?, bool> hasBuilds) =>
+        All(guildId).SelectMany(c => c.Info?.Builds is { Count: > 0 } builds && hasBuilds(c.Scope)
+            ? builds.Select(b => c with { Info = c.Info.With(b) }) : [c]).ToList();
 
     public IReadOnlyList<string> Get(ulong guildId, ulong userId, string? scope = null)
     {

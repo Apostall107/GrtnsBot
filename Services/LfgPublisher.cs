@@ -67,7 +67,15 @@ public sealed class LfgPublisher(
         if (r.SeatOwner && r.OwnerId != 0)
         {
             var mine = characters.Get(r.GuildId, r.OwnerId, projects.Scope(r.GuildId, r.ProjectKey));
-            group.SeatOwner(mine.FirstOrDefault(n => n.Equals(r.OwnerCharacter, StringComparison.OrdinalIgnoreCase)) ?? mine.FirstOrDefault());
+            var (wanted, buildId) = CharacterStore.Split(r.OwnerCharacter ?? "");
+            var own = mine.FirstOrDefault(n => n.Equals(wanted, StringComparison.OrdinalIgnoreCase));
+            var pick = own is not null ? CharacterStore.Pick(own, buildId) : mine.FirstOrDefault();
+            if (pick is null) group.SeatOwner(null);
+            else
+            {
+                var (seatName, seatBuild) = CharacterStore.Split(signup.WithBuild(group, r.OwnerId, pick));
+                group.SeatOwner(seatName, seatBuild);
+            }
             signup.ApplyProfile(group, r.OwnerId); // класс и заметка персонажа организатора
         }
 

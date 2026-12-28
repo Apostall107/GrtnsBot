@@ -107,12 +107,9 @@ public static class IdGen
     public static string New() => Convert.ToHexString(RandomNumberGenerator.GetBytes(5)).ToLowerInvariant();
 }
 
-public sealed class Slot
+/// <summary>Персонаж, с которым записан участник (в слоте или в резерве): имя, билд и снимок профиля.</summary>
+public abstract class SeatProfile
 {
-    public SlotRole Role { get; set; } = SlotRole.Any;
-    public ulong? UserId { get; set; }
-    /// <summary>Роль, которую выбрал участник при записи.</summary>
-    public SlotRole? TakenAs { get; set; }
     /// <summary>Ник персонажа, с которым записался участник.</summary>
     public string? CharacterName { get; set; }
     /// <summary>Класс персонажа — роль сервера (снимок на момент записи).</summary>
@@ -127,6 +124,30 @@ public sealed class Slot
     public string? Server { get; set; }
     /// <summary>Боевая мощь (CP) из официальной оружейной AION 2 (снимок).</summary>
     public int? Cp { get; set; }
+    /// <summary>Билд, которым записались (проекты с билдами): ID, второй класс и подпись (снимок).</summary>
+    public string? BuildId { get; set; }
+    public ulong? ClassRoleId2 { get; set; }
+    public string? ClassIcon2 { get; set; }
+    public string? Build { get; set; }
+
+    /// <summary>Персонаж и билд одной строкой (<see cref="LfgBot.Services.CharacterStore.Pick"/>).</summary>
+    [JsonIgnore] public string? Pick => CharacterName is null ? null : LfgBot.Services.CharacterStore.Pick(CharacterName, BuildId);
+
+    /// <summary>Взять персонажа и снимок профиля у from (null — очистить).</summary>
+    public void CopyProfile(SeatProfile? from)
+    {
+        CharacterName = from?.CharacterName; ClassRoleId = from?.ClassRoleId; ClassIcon = from?.ClassIcon;
+        Comment = from?.Comment; Gs = from?.Gs; Server = from?.Server; Cp = from?.Cp;
+        BuildId = from?.BuildId; ClassRoleId2 = from?.ClassRoleId2; ClassIcon2 = from?.ClassIcon2; Build = from?.Build;
+    }
+}
+
+public sealed class Slot : SeatProfile
+{
+    public SlotRole Role { get; set; } = SlotRole.Any;
+    public ulong? UserId { get; set; }
+    /// <summary>Роль, которую выбрал участник при записи.</summary>
+    public SlotRole? TakenAs { get; set; }
     /// <summary>Явка (отмечает организатор после старта): true — пришёл, false — не пришёл, null — не отмечено.</summary>
     public bool? Attended { get; set; }
     /// <summary>
@@ -145,17 +166,18 @@ public sealed class Slot
     [JsonIgnore] public bool IsOpen => UserId is null && !Locked;
 
     /// <summary>Копия данных участника слота (без настроек самого слота: роль, требования, классы).</summary>
-    public Slot CopyMember() => new()
+    public Slot CopyMember()
     {
-        UserId = UserId, TakenAs = TakenAs, CharacterName = CharacterName, ClassRoleId = ClassRoleId, ClassIcon = ClassIcon,
-        Comment = Comment, Gs = Gs, Server = Server, Cp = Cp, Attended = Attended, Ready = Ready
-    };
+        var copy = new Slot { UserId = UserId, TakenAs = TakenAs, Attended = Attended, Ready = Ready };
+        copy.CopyProfile(this);
+        return copy;
+    }
 
     /// <summary>Посадить участника из копии в слот target (настройки target не меняются).</summary>
     public void PutMember(Slot target)
     {
-        target.UserId = UserId; target.TakenAs = TakenAs; target.CharacterName = CharacterName; target.ClassRoleId = ClassRoleId;
-        target.ClassIcon = ClassIcon; target.Comment = Comment; target.Gs = Gs; target.Server = Server; target.Cp = Cp;
+        target.UserId = UserId; target.TakenAs = TakenAs;
+        target.CopyProfile(this);
         target.Attended = Attended; target.Ready = Ready;
     }
 
@@ -163,13 +185,7 @@ public sealed class Slot
     {
         UserId = null;
         TakenAs = null;
-        CharacterName = null;
-        ClassRoleId = null;
-        ClassIcon = null;
-        Comment = null;
-        Gs = null;
-        Server = null;
-        Cp = null;
+        CopyProfile(null);
         Attended = null;
         Ready = false;
     }
@@ -189,17 +205,10 @@ public sealed class GroupLogEntry
     public string Text { get; set; } = "";
 }
 
-public sealed class ReserveEntry
+public sealed class ReserveEntry : SeatProfile
 {
     public ulong UserId { get; set; }
     public SlotRole Role { get; set; }
-    public string? CharacterName { get; set; }
-    public ulong? ClassRoleId { get; set; }
-    public string? ClassIcon { get; set; }
-    public string? Comment { get; set; }
-    public int? Gs { get; set; }
-    public string? Server { get; set; }
-    public int? Cp { get; set; }
     public DateTimeOffset JoinedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -427,10 +436,10 @@ public sealed class LfgGroup
 
         if (current.TakenAs == wanted) return null; // смена персонажа на той же роли
 
-        var snapshot = (current.UserId, current.TakenAs, current.CharacterName, current.ClassRoleId, current.ClassIcon, current.Comment, current.Gs, current.Server, current.Cp);
+        var snapshot = current.CopyMember();
         current.Clear();
         var fits = FindFreeSlot(wanted) >= 0;
-        (current.UserId, current.TakenAs, current.CharacterName, current.ClassRoleId, current.ClassIcon, current.Comment, current.Gs, current.Server, current.Cp) = snapshot;
+        snapshot.PutMember(current);
 
         return fits ? null : Tx.Get(GuildId, "lfg.err.noSlots", ("role", $"{wanted.Emoji()} {wanted.Label()}"));
     }
@@ -442,7 +451,7 @@ public sealed class LfgGroup
     /// <param name="forceReserve">Игрок не подходит под требования сбора — только резерв (если он ещё не в группе).</param>
     /// <param name="fits">Подходит ли игрок под требование роли слота (null — под любой).</param>
     public string? TryJoin(ulong userId, SlotRole wanted, string characterName, out bool reserved, bool forceReserve = false,
-        Func<Slot, bool>? fits = null)
+        Func<Slot, bool>? fits = null, string? buildId = null)
     {
         reserved = false;
         if (IsClosed) return Tx.Get(GuildId, "lfg.err.closed");
@@ -450,7 +459,7 @@ public sealed class LfgGroup
         var current = Slots.Find(s => s.UserId == userId);
         if (current?.TakenAs == wanted)
         {
-            current.CharacterName = characterName;
+            (current.CharacterName, current.BuildId) = (characterName, buildId);
             return null;
         }
 
@@ -460,18 +469,18 @@ public sealed class LfgGroup
             if (existing is null)
             {
                 if (Reserve.Count >= MaxReserve) return Tx.Get(GuildId, "lfg.err.reserveFull");
-                Reserve.Add(new ReserveEntry { UserId = userId, Role = wanted, CharacterName = characterName });
+                Reserve.Add(new ReserveEntry { UserId = userId, Role = wanted, CharacterName = characterName, BuildId = buildId });
             }
             else
             {
                 existing.Role = wanted;
-                existing.CharacterName = characterName;
+                (existing.CharacterName, existing.BuildId) = (characterName, buildId);
             }
             reserved = true;
             return null;
         }
 
-        var snapshot = current is null ? default : (current.UserId, current.TakenAs, current.CharacterName, current.ClassRoleId, current.ClassIcon, current.Comment, current.Gs, current.Server, current.Cp);
+        var snapshot = current?.CopyMember();
         current?.Clear();
 
         var index = FindFreeSlot(wanted, fits);
@@ -480,14 +489,14 @@ public sealed class LfgGroup
             Reserve.RemoveAll(r => r.UserId == userId); // из резерва — в группу
             Slots[index].UserId = userId;
             Slots[index].TakenAs = wanted;
-            Slots[index].CharacterName = characterName;
+            (Slots[index].CharacterName, Slots[index].BuildId) = (characterName, buildId);
             return null;
         }
 
         if (current is not null)
         {
             // Уже в группе: не выкидываем в резерв из-за смены роли
-            (current.UserId, current.TakenAs, current.CharacterName, current.ClassRoleId, current.ClassIcon, current.Comment, current.Gs, current.Server, current.Cp) = snapshot;
+            snapshot!.PutMember(current);
             return Tx.Get(GuildId, "lfg.err.noSlots", ("role", $"{wanted.Emoji()} {wanted.Label()}"));
         }
 
@@ -496,12 +505,12 @@ public sealed class LfgGroup
         if (entry is null)
         {
             if (Reserve.Count >= MaxReserve) return Tx.Get(GuildId, "lfg.err.reserveFull");
-            Reserve.Add(new ReserveEntry { UserId = userId, Role = wanted, CharacterName = characterName });
+            Reserve.Add(new ReserveEntry { UserId = userId, Role = wanted, CharacterName = characterName, BuildId = buildId });
         }
         else
         {
             entry.Role = wanted;
-            entry.CharacterName = characterName;
+            (entry.CharacterName, entry.BuildId) = (characterName, buildId);
         }
 
         reserved = true;
@@ -509,13 +518,13 @@ public sealed class LfgGroup
     }
 
     /// <summary>Организатор сразу занимает слот 1 с ролью этого слота.</summary>
-    public void SeatOwner(string? characterName)
+    public void SeatOwner(string? characterName, string? buildId = null)
     {
         if (Slots.Count == 0) return;
         var slot = Slots[0];
         slot.UserId = OwnerId;
         slot.TakenAs = slot.Role;
-        slot.CharacterName = characterName;
+        (slot.CharacterName, slot.BuildId) = (characterName, buildId);
     }
 
     /// <summary>Выйти из группы или из резерва.</summary>
@@ -542,19 +551,9 @@ public sealed class LfgGroup
         if (slot is null) return Tx.Get(GuildId, "lfg.err.memberGone");
         if (Reserve.Count >= MaxReserve) return Tx.Get(GuildId, "lfg.err.reserveFullManage");
 
-        Reserve.Add(new ReserveEntry
-        {
-            UserId = userId,
-            Role = slot.TakenAs ?? slot.Role,
-            CharacterName = slot.CharacterName,
-            ClassRoleId = slot.ClassRoleId,
-            ClassIcon = slot.ClassIcon,
-            Comment = slot.Comment,
-            Gs = slot.Gs,
-            // сервер персонажа (Имя[LUD] в приглашениях) и CP — иначе теряются при возврате из резерва в группу
-            Server = slot.Server,
-            Cp = slot.Cp
-        });
+        var entry = new ReserveEntry { UserId = userId, Role = slot.TakenAs ?? slot.Role };
+        entry.CopyProfile(slot);
+        Reserve.Add(entry);
         slot.Clear();
         return null;
     }
@@ -590,28 +589,15 @@ public sealed class LfgGroup
         var at = Reserve.IndexOf(entry);
         Reserve.RemoveAt(at);
         if (target.UserId is { } displaced)
-            Reserve.Insert(at, new ReserveEntry
-            {
-                UserId = displaced,
-                Role = target.TakenAs ?? target.Role,
-                CharacterName = target.CharacterName,
-                ClassRoleId = target.ClassRoleId,
-                ClassIcon = target.ClassIcon,
-                Comment = target.Comment,
-                Gs = target.Gs,
-                Server = target.Server,
-                Cp = target.Cp
-            });
+        {
+            var back = new ReserveEntry { UserId = displaced, Role = target.TakenAs ?? target.Role };
+            back.CopyProfile(target);
+            Reserve.Insert(at, back);
+        }
         target.Clear();
         target.UserId = entry.UserId;
         target.TakenAs = entry.Role;
-        target.CharacterName = entry.CharacterName;
-        target.ClassRoleId = entry.ClassRoleId;
-        target.ClassIcon = entry.ClassIcon;
-        target.Comment = entry.Comment;
-        target.Gs = entry.Gs;
-        target.Server = entry.Server;
-        target.Cp = entry.Cp;
+        target.CopyProfile(entry);
         Returned(target);
         slot = target;
         return null;
@@ -655,13 +641,7 @@ public sealed class LfgGroup
         var slot = Slots[index];
         slot.UserId = entry.UserId;
         slot.TakenAs = entry.Role;
-        slot.CharacterName = entry.CharacterName;
-        slot.ClassRoleId = entry.ClassRoleId;
-        slot.ClassIcon = entry.ClassIcon;
-        slot.Comment = entry.Comment;
-        slot.Gs = entry.Gs;
-        slot.Server = entry.Server;
-        slot.Cp = entry.Cp;
+        slot.CopyProfile(entry);
         Returned(slot);
         return slot;
     }
@@ -684,11 +664,7 @@ public sealed class LfgGroup
         slot = Slots[index];
         slot.UserId = entry.UserId;
         slot.TakenAs = entry.Role;
-        slot.CharacterName = entry.CharacterName;
-        slot.ClassRoleId = entry.ClassRoleId;
-        slot.ClassIcon = entry.ClassIcon;
-        slot.Comment = entry.Comment;
-        slot.Gs = entry.Gs;
+        slot.CopyProfile(entry);
         Returned(slot);
         return null;
     }

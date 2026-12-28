@@ -13,17 +13,20 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
     GuildPrefsStore prefs, UserDmStore userDm, LfgHistoryStore history, BotOwner botOwner, ILogger<LfgSignupService> logger)
 {
     /// <summary>Запись в слот или в резерв + сохранение + обновление поста.</summary>
-    public async Task<string> JoinAsync(LfgGroup group, ulong userId, SlotRole role, string characterName)
+    /// <param name="pick">Имя персонажа или персонаж с билдом (<see cref="CharacterStore.Pick"/>).</param>
+    public async Task<string> JoinAsync(LfgGroup group, ulong userId, SlotRole role, string pick)
     {
         if (ProjectBlock(group, userId) is { } blocked) return blocked;
+        pick = WithBuild(group, userId, pick);
+        var (characterName, buildId) = CharacterStore.Split(pick);
         await group.Gate.WaitAsync();
         try
         {
             // Требования сбора: GS не хватает — только резерв; роль проверяется по слоту (у слота может быть своя).
             // Организатор может перевести из резерва в группу в любом случае.
-            var gsUnmet = GsUnmet(group, userId, characterName);
-            var fits = SlotFilter(group, userId, characterName);
-            var error = group.TryJoin(userId, role, characterName, out var reserved, forceReserve: gsUnmet is not null, fits: fits);
+            var gsUnmet = GsUnmet(group, userId, pick);
+            var fits = SlotFilter(group, userId, pick);
+            var error = group.TryJoin(userId, role, characterName, out var reserved, forceReserve: gsUnmet is not null, fits: fits, buildId: buildId);
             if (error is not null) return error;
             ApplyProfile(group, userId);
 
@@ -50,6 +53,14 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
         }
     }
 
+    /// <summary>Персонаж выбран без билда, а билды у него есть — берётся первый (введено имя, автопосадка организатора).</summary>
+    public string WithBuild(LfgGroup group, ulong userId, string pick)
+    {
+        var (name, buildId) = CharacterStore.Split(pick);
+        if (!projects.HasBuilds(group.GuildId, group.ProjectKey)) return name;
+        return buildId is null ? characters.Picks(group.GuildId, userId, name, Scope(group))[0] : pick;
+    }
+
     /// <summary>
     /// Подставляет в слот/резерв класс-роль и заметку выбранного персонажа (из /character или меню после записи).
     /// Вызывать под group.Gate.
@@ -58,11 +69,13 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
     {
         var slot = group.Slots.Find(s => s.UserId == userId);
         var entry = slot is null ? group.FindReserve(userId) : null;
-        var name = slot?.CharacterName ?? entry?.CharacterName;
-        var info = characters.GetInfo(group.GuildId, userId, name, Scope(group));
+        SeatProfile? seat = slot is not null ? slot : entry;
+        if (seat is null) return;
+        var info = characters.GetPlay(group.GuildId, userId, seat.Pick, Scope(group));
+        var guild = client.GetGuild(group.GuildId);
 
         // Класс — просто метка персонажа: роль на сервере у игрока иметь не нужно
-        var role = info?.ClassRoleId is { } roleId ? client.GetGuild(group.GuildId)?.GetRole(roleId) : null;
+        var role = info?.ClassRoleId is { } roleId ? guild?.GetRole(roleId) : null;
 
         var icon = projects.ClassIcon(group.GuildId, role, group.ProjectKey);
         // Сервер персонажа: из оружейной или указанный вручную; «свой» сервер сбора — по умолчанию для проекта
@@ -72,25 +85,23 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
         group.HomeServer = armoryPrefs.Enabled ? OfficialArmory.Tag(armoryPrefs.ServerId) : null;
         var cp = armoryPrefs.Enabled ? info?.Armory is { Error: null } a ? a.CombatPower : null : null;
         if (!armoryPrefs.Enabled) server = null;
-        if (slot is not null)
-        {
-            slot.Server = server;
-            slot.Cp = cp;
-            slot.ClassRoleId = role?.Id;
-            slot.ClassIcon = icon;
-            slot.Comment = info?.Comment;
-            slot.Gs = info?.Gs;
-        }
-        else if (entry is not null)
-        {
-            entry.Server = server;
-            entry.Cp = cp;
-            entry.ClassRoleId = role?.Id;
-            entry.ClassIcon = icon;
-            entry.Comment = info?.Comment;
-            entry.Gs = info?.Gs;
-        }
+        // Билд: второй класс; подпись — если у билда есть имя или по иконкам классы не видны
+        var role2 = info?.Build is { } build ? guild?.GetRole(build.ClassRoleId2) : null;
+        var icon2 = projects.ClassIcon(group.GuildId, role2, group.ProjectKey);
+        seat.Server = server;
+        seat.Cp = cp;
+        seat.ClassRoleId = role?.Id;
+        seat.ClassIcon = icon;
+        seat.ClassRoleId2 = role2?.Id;
+        seat.ClassIcon2 = icon2;
+        seat.Build = info?.Build is { } played && (played.Name is not null || icon is null || icon2 is null) ? BuildLabel(guild, played) : null;
+        seat.Comment = info?.Comment;
+        seat.Gs = info?.Gs;
     }
+
+    /// <summary>Подпись билда: его имя, иначе «Класс + Класс».</summary>
+    public static string BuildLabel(SocketGuild? guild, CharacterBuild build) =>
+        build.Name ?? $"{guild?.GetRole(build.ClassRoleId)?.Name ?? "?"} + {guild?.GetRole(build.ClassRoleId2)?.Name ?? "?"}";
 
     /// <summary>
     /// Заново подставить классы, иконки и GS персонажей во все активные сборы (при старте бота) —
@@ -103,8 +114,8 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
             await group.Gate.WaitAsync();
             try
             {
-                string Snapshot() => string.Join("|", group.Slots.Select(x => $"{x.UserId}:{x.ClassRoleId}:{x.ClassIcon}:{x.Gs}:{x.Server}:{x.Cp}")
-                    .Concat(group.Reserve.Select(x => $"{x.UserId}:{x.ClassRoleId}:{x.ClassIcon}:{x.Gs}:{x.Server}:{x.Cp}")));
+                string Snapshot() => string.Join("|", group.Slots.Select(x => $"{x.UserId}:{x.ClassRoleId}:{x.ClassIcon}:{x.Gs}:{x.Server}:{x.Cp}:{x.ClassRoleId2}:{x.ClassIcon2}:{x.Build}")
+                    .Concat(group.Reserve.Select(x => $"{x.UserId}:{x.ClassRoleId}:{x.ClassIcon}:{x.Gs}:{x.Server}:{x.Cp}:{x.ClassRoleId2}:{x.ClassIcon2}:{x.Build}")));
                 var before = Snapshot();
                 var users = group.Slots.Where(x => x.UserId is not null).Select(x => x.UserId!.Value)
                     .Concat(group.Reserve.Select(x => x.UserId)).Distinct().ToList();
@@ -146,8 +157,8 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
             foreach (var entry in ReserveByPriority(group))
             {
                 if (group.Slots.All(s => !s.IsOpen)) break;
-                if (GsUnmet(group, entry.UserId, entry.CharacterName) is not null) continue;
-                var index = group.FindFreeSlot(entry.Role, SlotFilter(group, entry.UserId, entry.CharacterName));
+                if (GsUnmet(group, entry.UserId, entry.Pick) is not null) continue;
+                var index = group.FindFreeSlot(entry.Role, SlotFilter(group, entry.UserId, entry.Pick));
                 if (index < 0) continue;
                 moved.Add((entry.UserId, group.PromoteInto(entry, index)));
             }
@@ -205,10 +216,10 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
     }
 
     /// <summary>Не хватает GS персонажа (текст требования) или null.</summary>
-    public string? GsUnmet(LfgGroup group, ulong userId, string? characterName)
+    public string? GsUnmet(LfgGroup group, ulong userId, string? pick)
     {
         if (userId == group.OwnerId || group.MinGs is not { } min) return null;
-        var info = characters.GetInfo(group.GuildId, userId, characterName, Scope(group));
+        var info = characters.GetPlay(group.GuildId, userId, pick, Scope(group));
         if (group.LimitByCp)
             return (info?.Armory is { Error: null } a ? a.CombatPower ?? 0 : 0) < min
                 ? Tx.Get(group.GuildId, "lfg.sign.cpRequirement", ("cp", min))
@@ -222,17 +233,17 @@ public sealed class LfgSignupService(DiscordSocketClient client, LfgStore store,
     /// Под какие слоты подходит персонаж по классу: у слота свои классы или классы сбора (любой из).
     /// Класс — тот, что задан у персонажа (My characters / после записи). null — под все (требований нет или это организатор).
     /// </summary>
-    public Func<Slot, bool>? SlotFilter(LfgGroup group, ulong userId, string? characterName)
+    public Func<Slot, bool>? SlotFilter(LfgGroup group, ulong userId, string? pick)
     {
         if (userId == group.OwnerId || !group.HasClassRequirements) return null;
         // Учитываются только классы проекта: старые требования-роли (не классы) не мешают записи
         var classes = projects.EffectiveClassIcons(group.GuildId, group.ProjectKey).Keys.ToHashSet();
         if (classes.Count == 0) return null;
-        var classId = characters.GetInfo(group.GuildId, userId, characterName, Scope(group))?.ClassRoleId;
+        var own = characters.GetPlay(group.GuildId, userId, pick, Scope(group))?.ClassIds ?? [];
         return s =>
         {
             var need = group.RequiredFor(s).Where(classes.Contains).ToList();
-            return need.Count == 0 || (classId is { } c && need.Contains(c));
+            return need.Count == 0 || own.Any(need.Contains);
         };
     }
 

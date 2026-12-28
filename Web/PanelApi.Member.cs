@@ -54,6 +54,22 @@ public static partial class PanelApi
 
     // ================= Раздел Member =================
 
+    private static async Task<IResult> SaveBuildAsync(ulong guildId, string name, string id, string? project, CharacterBuildBody body,
+        ClaimsPrincipal user, DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects)
+    {
+        if (CharacterScope(guildId, project, user, client, projects) is not { } scope) return Error("You don't have the role of this project.");
+        var key = projects.Effective(guildId, string.IsNullOrWhiteSpace(project) ? null : project)?.Key;
+        if (!projects.HasBuilds(guildId, key)) return Error("Builds are turned off in this project.");
+        var me = user.UserId()!.Value;
+        var classes = profiles.ClassRoles(guildId, me, key).Select(r => r.Id).ToHashSet();
+        if (ParseId(body.ClassRoleId) is not { } first || ParseId(body.ClassRoleId2) is not { } second ||
+            !classes.Contains(first) || !classes.Contains(second)) return Error("Pick two classes of this project.");
+        if (body.Gs is < 0 or > 99999) return Error("GS: 0–99999.");
+        var build = new CharacterBuild { Id = id, Name = body.Name, ClassRoleId = first, ClassRoleId2 = second, Gs = body.Gs is > 0 ? body.Gs : null };
+        if (characters.SaveBuild(guildId, me, name, build, out var saved, scope.Value) is { } error) return Error(error);
+        return Results.Ok(new { id = saved, groupsUpdated = await profiles.RefreshCharacterAsync(guildId, me, name, scope.Value) });
+    }
+
     private static void MapMember(RouteGroupBuilder g)
     {
         // Активные сборы + моё место в каждом + мои персонажи для записи
@@ -79,14 +95,16 @@ public static partial class PanelApi
                         projectKey = projects.Effective(guildId, x.ProjectKey)?.Key,
                         blocked = signup.ProjectBlock(x, me) is { } b ? StripMarkdown(System.Text.RegularExpressions.Regex.Replace(b, "<@&(\\d+)>",
                             m => "@" + (guild.GetRole(ulong.Parse(m.Groups[1].Value))?.Name ?? "role"))) : null,
-                        characters = characters.Get(guildId, me, signup.Scope(x)),
+                        // (в проекте с билдами — «персонаж + билд»)
+                        characters = profiles.PickerList(x, me).Select(c => c.Pick),
                         // Иконка класса, GS и CP каждого персонажа — для меню выбора при записи
-                        characterInfo = profiles.PickerList(x, me).ToDictionary(c => c.Name, c => new { icon = c.Icon, gs = c.Gs, cp = c.Cp }),
+                        characterInfo = profiles.PickerList(x, me).ToDictionary(c => c.Pick, c => new { label = c.Label, icon = c.Icon, gs = c.Gs, cp = c.Cp }),
                         // Какими ролями может играть каждый персонаж (по его классу; null — любыми)
-                        characterRoles = characters.Get(guildId, me, signup.Scope(x)).ToDictionary(n => n, n =>
-                            characters.GetInfo(guildId, me, n, signup.Scope(x))?.ClassRoleId is { } cid &&
-                            projects.EffectiveClassSlotRoles(guildId, x.ProjectKey).TryGetValue(cid, out var sr) && sr.Count > 0
-                                ? sr.Select(r => r.ToString()).ToList() : null),
+                        characterRoles = profiles.PickerList(x, me).ToDictionary(c => c.Pick, c =>
+                        {
+                            var own = projects.SlotRolesOf(guildId, x.ProjectKey, characters.GetPlay(guildId, me, c.Pick, signup.Scope(x))?.ClassIds ?? [], out var any);
+                            return any ? null : own.Select(r => r.ToString()).ToList();
+                        }),
                         // Напоминание уже было: можно нажать «Готов»
                         readyCheck = readyCheck && x.ReminderMessageId is not null,
                         myReady = mySlot?.Ready ?? false,
@@ -115,9 +133,9 @@ public static partial class PanelApi
                         started = x.StartsAt is null || x.StartsAt <= DateTimeOffset.UtcNow,
                         canJoin = SlotRoleExtensions.All.ToDictionary(r => r.ToString(), r => x.CanJoinAs(r)),
                         me = mySlot is not null
-                            ? new { status = "group", role = (mySlot.TakenAs ?? mySlot.Role).ToString(), character = mySlot.CharacterName }
+                            ? new { status = "group", role = (mySlot.TakenAs ?? mySlot.Role).ToString(), character = mySlot.CharacterName, pick = mySlot.Pick }
                             : myReserve is not null
-                                ? new { status = "reserve", role = myReserve.Role.ToString(), character = myReserve.CharacterName }
+                                ? new { status = "reserve", role = myReserve.Role.ToString(), character = myReserve.CharacterName, pick = myReserve.Pick }
                                 : null,
                         slots = x.Slots.Select(s => new
                         {
@@ -129,6 +147,9 @@ public static partial class PanelApi
                             character = s.CharacterName,
                             classRole = s.ClassRoleId is { } cr ? Role(guild, cr) : null,
                             classIcon = s.ClassIcon,
+                            classRole2 = s.ClassRoleId2 is { } s2 ? Role(guild, s2) : null,
+                            classIcon2 = s.ClassIcon2,
+                            build = s.Build,
                             gs = s.Gs,
                             cp = s.Cp,
                             attended = s.Attended,
@@ -146,6 +167,9 @@ public static partial class PanelApi
                             character = r.CharacterName,
                             classRole = r.ClassRoleId is { } rr ? Role(guild, rr) : null,
                             classIcon = r.ClassIcon,
+                            classRole2 = r.ClassRoleId2 is { } r2 ? Role(guild, r2) : null,
+                            classIcon2 = r.ClassIcon2,
+                            build = r.Build,
                             gs = r.Gs,
                             cp = r.Cp
                         })
@@ -161,13 +185,16 @@ public static partial class PanelApi
             if (!lfg.Groups.TryGetValue(groupId, out var group) || group.GuildId != guildId) return Error("This group is no longer active.");
             if (signup.ProjectBlock(group, user.UserId()!.Value) is not null) return Error("You don't have the role of this group's project.");
             if (!Enum.TryParse<SlotRole>(body.Role, true, out var role) || role == SlotRole.Any) return Error("Pick a role: DD, Tank or Sup.");
-            var name = (body.Character ?? "").Replace("`", "").Trim();
+            var (picked, buildId) = CharacterStore.Split(body.Character ?? "");
+            var name = picked.Replace("`", "").Trim();
             if (name.Length is 0 or > CharacterStore.MaxNameLength) return Error($"Character name: 1–{CharacterStore.MaxNameLength} characters.");
 
             var me = user.UserId()!.Value;
             // Класс персонажа должен играть эту роль (LFG → Classes), как в Discord
-            var classId = characters.GetInfo(guildId, me, name, signup.Scope(group))?.ClassRoleId;
-            if (!projects.ClassFits(guildId, group.ProjectKey, classId, role))
+            var pick = signup.WithBuild(group, me, CharacterStore.Pick(name, buildId));
+            var play = characters.GetPlay(guildId, me, pick, signup.Scope(group));
+            if (CharacterStore.Split(pick).BuildId is not null && play?.Build is null) return Error("This build no longer exists — refresh the page.");
+            if (!projects.ClassFits(guildId, group.ProjectKey, play?.ClassIds ?? [], role))
                 return Error($"{name}'s class doesn't play {role.Label()} — pick another character or role.");
             await group.Gate.WaitAsync();
             string? error;
@@ -176,7 +203,7 @@ public static partial class PanelApi
             if (error is not null) return Error(error);
 
             characters.Add(guildId, me, name, signup.Scope(group));
-            var result = await signup.JoinAsync(group, me, role, name);
+            var result = await signup.JoinAsync(group, me, role, pick);
             var ok = group.Slots.Any(s => s.UserId == me) || group.FindReserve(me) is not null;
             return ok ? Results.Ok(new { message = StripMarkdown(result) }) : Error(StripMarkdown(result));
         });
@@ -249,7 +276,13 @@ public static partial class PanelApi
                         armory = ArmoryDto(info?.Armory),
                         gsLocked = armory.GsLocked(guildId, info),
                         race = info?.Race,
-                        serverId = info?.ServerId
+                        serverId = info?.ServerId,
+                        builds = (info?.Builds ?? []).Select(b => new
+                        {
+                            id = b.Id, name = b.Name, label = LfgSignupService.BuildLabel(guild, b),
+                            classRoleId = b.ClassRoleId.ToString(), classRoleId2 = b.ClassRoleId2.ToString(),
+                            gs = b.Gs, gsUpdated = b.GsUpdatedAt?.ToUnixTimeMilliseconds()
+                        })
                     };
                 }),
                 // Через сколько дней GS считается устаревшим (как в напоминании о GS)
@@ -258,6 +291,10 @@ public static partial class PanelApi
                 // Официальная оружейная AION 2 для этого проекта: включена, фракция и сервер по умолчанию
                 armoryProject = armory.ProjectPrefs(guildId, current?.Key) is { } ap
                     ? new { enabled = ap.Enabled, race = ap.Race, serverId = ap.ServerId } : null,
+                // Проект с билдами: класс и GS — у билда
+                hasBuilds = current?.HasBuilds == true,
+                maxBuilds = CharacterStore.MaxBuilds,
+                maxBuildName = CharacterStore.MaxBuildNameLength,
                 maxCharacters = CharacterStore.MaxPerUser,
                 maxComment = CharacterStore.MaxCommentLength
             });
@@ -297,6 +334,22 @@ public static partial class PanelApi
                     body.ServerId is > 0 and < 100000 ? body.ServerId : null, scope.Value);
             var groups = await profiles.RefreshCharacterAsync(guildId, me, exact, scope.Value);
             return Results.Ok(new { groupsUpdated = groups });
+        });
+
+        // Билды персонажа (проекты с билдами): два класса, имя по желанию, свой GS
+        g.MapPost("/characters/{name}/builds", (ulong guildId, string name, string? project, CharacterBuildBody body, ClaimsPrincipal user,
+            DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects) =>
+            SaveBuildAsync(guildId, name, "", project, body, user, client, characters, profiles, projects));
+        g.MapPut("/characters/{name}/builds/{id}", (ulong guildId, string name, string id, string? project, CharacterBuildBody body, ClaimsPrincipal user,
+            DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects) =>
+            SaveBuildAsync(guildId, name, id, project, body, user, client, characters, profiles, projects));
+        g.MapDelete("/characters/{name}/builds/{id}", async (ulong guildId, string name, string id, string? project, ClaimsPrincipal user,
+            DiscordSocketClient client, CharacterStore characters, LfgProfileService profiles, LfgProjectStore projects) =>
+        {
+            if (CharacterScope(guildId, project, user, client, projects) is not { } scope) return Error("You don't have the role of this project.");
+            var me = user.UserId()!.Value;
+            if (!characters.RemoveBuild(guildId, me, name, id, scope.Value)) return Error("Build not found.");
+            return Results.Ok(new { groupsUpdated = await profiles.RefreshCharacterAsync(guildId, me, name, scope.Value) });
         });
 
         // Переименовать персонажа: класс, заметка, GS и активные сборы переходят на новое имя
@@ -605,9 +658,9 @@ public static partial class PanelApi
                 characters = projects.GetProjects(guildId).Where(p => LfgProjectStore.CanUse(member, p)).ToDictionary(p => p.Key,
                     p => profiles.PickerFor(guildId, me, p.Key).Select(c => new
                     {
-                        name = c.Name, gs = c.Gs, cp = c.Cp, icon = c.Icon,
+                        name = c.Label, pick = c.Pick, gs = c.Gs, cp = c.Cp, icon = c.Icon,
                         // Роль слота 1 (организатор) по классу персонажа
-                        slotRole = profiles.OwnerSlotRole(guildId, me, c.Name, p.Key)?.ToString()
+                        slotRole = profiles.OwnerSlotRole(guildId, me, c.Pick, p.Key)?.ToString()
                     })),
                 // Роли, связанные с каждым проектом — их показывают первыми при выборе требуемых ролей
                 relatedRoles = RelatedRoles(guild, activities, projects),
@@ -640,15 +693,17 @@ public static partial class PanelApi
             if (!string.IsNullOrWhiteSpace(body.OwnerCharacter))
             {
                 var scope = projects.Scope(guildId, project?.Key);
-                ownerCharacter = characters.Get(guildId, me, scope).FirstOrDefault(n => n.Equals(body.OwnerCharacter, StringComparison.OrdinalIgnoreCase));
-                if (ownerCharacter is null) return Error("Character not found.");
-                var ownerInfo = characters.GetInfo(guildId, me, ownerCharacter, scope);
+                var (wanted, wantedBuild) = CharacterStore.Split(body.OwnerCharacter);
+                var ownerName = characters.Get(guildId, me, scope).FirstOrDefault(n => n.Equals(wanted, StringComparison.OrdinalIgnoreCase));
+                if (ownerName is null) return Error("Character not found.");
+                ownerCharacter = CharacterStore.Pick(ownerName, wantedBuild);
+                var ownerInfo = characters.GetPlay(guildId, me, ownerCharacter, scope);
                 var ownerGs = ownerInfo?.Gs;
                 var ownerCp = ownerInfo?.Armory is { Error: null } oa ? oa.CombatPower : null;
                 if (activity is not null && !ActivityStore.GsFits(activity, ownerGs, ownerCp))
                     return activity.LimitByCp
-                        ? Error($"{activity.Name} needs CP {activity.MinGs}+ — {ownerCharacter} has {ownerCp?.ToString() ?? "no CP (link it to the armory)"}.")
-                        : Error($"{activity.Name} needs GS {activity.MinGs}+ — {ownerCharacter} has {ownerGs?.ToString() ?? "no GS"}.");
+                        ? Error($"{activity.Name} needs CP {activity.MinGs}+ — {ownerName} has {ownerCp?.ToString() ?? "no CP (link it to the armory)"}.")
+                        : Error($"{activity.Name} needs GS {activity.MinGs}+ — {ownerName} has {ownerGs?.ToString() ?? "no GS"}.");
             }
             var minGs = body.MinGs is > 0 and <= 99999999 ? body.MinGs : activity?.MinGs;
             var limitByCp = body.MinGs is > 0 and <= 99999999 ? body.LimitByCp : activity?.LimitByCp == true;
@@ -876,6 +931,7 @@ public sealed record MascotEventBody(string? Kind, bool Quick, List<string>? Spe
 public sealed record SiteTrackBody(string? What, string? Day, string? Tab);
 public sealed record JoinBody(string? Role, string? Character);
 public sealed record CharacterBody(string? Name);
+public sealed record CharacterBuildBody(string? Name, string? ClassRoleId, string? ClassRoleId2, int? Gs = null);
 public sealed record CharacterProfileBody(string? ClassRoleId, string? Comment, int? Gs = null, int? Race = null, int? ServerId = null);
 public sealed record DmBody(bool Enabled);
 public sealed record RoomPrefsBody(string? Name, int? Limit, bool Locked);

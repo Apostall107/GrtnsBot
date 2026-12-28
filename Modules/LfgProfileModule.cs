@@ -16,7 +16,10 @@ public sealed class LfgProfileModule(LfgProfileService profiles, LfgStore store,
     public async Task OnClass(string groupId, string[] values)
     {
         await DeferAsync(ephemeral: true);
-        var result = await profiles.SetClassAsync(groupId, Context.User.Id, values.FirstOrDefault() ?? LfgProfileService.NoClassValue);
+        // Два значения — билд (проекты с билдами), одно — класс персонажа
+        var result = values.Length > 1
+            ? await profiles.AddBuildAsync(groupId, Context.User.Id, values)
+            : await profiles.SetClassAsync(groupId, Context.User.Id, values.FirstOrDefault() ?? LfgProfileService.NoClassValue);
         if (store.Groups.TryGetValue(groupId, out var group))
             audit.FromDiscord(group.GuildId, Context.User, "lfg", "Set character class", result);
         await FollowupAsync(result, ephemeral: true, allowedMentions: AllowedMentions.None);

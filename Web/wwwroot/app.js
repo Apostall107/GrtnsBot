@@ -400,7 +400,7 @@ async function memberCard(userId) {
       stat("cake", "birthday", bd, c.birthday ? "pink" : "")),
     h("div", { class: "mc-grid" },
       sec("user-round", "cyan", "Characters", c.characters.length, c.characters.length ? capped(c.characters.map(ch =>
-        h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: ch.name }, ch.name), h("span", { class: "muted small" }, ch.classRole ? `@${ch.classRole.name} · ${ch.project}` : ch.project)),
+        h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: ch.name }, ch.name), h("span", { class: "muted small" }, ch.build ? `${ch.build} · ${ch.project}` : ch.classRole ? `@${ch.classRole.name} · ${ch.project}` : ch.project)),
           h("div", { class: "mc-row-side" }, ch.gs ? h("span", { class: "gs" }, `GS ${ch.gs}`) : null, ch.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(ch.cp)}`) : null)))) : none("No characters yet.")),
       sec("swords", "violet", "Groups now", c.groups.length, c.groups.length ? capped(c.groups.map(g =>
         h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: g.activity }, g.activity),
@@ -4464,17 +4464,17 @@ function lfgForm(acts, opts) {
   const charSel = opts.characters ? h("select", { "aria-label": "Your character" }) : null;
   const charHint = h("span", { class: "muted small" });
   const myChars = () => (opts.characters && opts.characters[currentProject() || ""]) || [];
-  const ownerCharObj = () => myChars().find(x => x.name === (charSel && charSel.value));
+  const ownerCharObj = () => myChars().find(x => x.pick === (charSel && charSel.value));
   const ownerVal = byCp => { const c = ownerCharObj(); return c ? (byCp ? c.cp : c.gs) : null; };
   const gsFits = a => !charSel || !charSel.value || a.minGs == null || (ownerVal(a.limitByCp) ?? -1) >= a.minGs;
   const fillChars = () => {
     if (!charSel) return;
     const keep = charSel.value;
     const list = myChars();
-    charSel.replaceChildren(...(list.length ? list.map(c => h("option", { value: c.name, "data-icon": c.icon || null },
+    charSel.replaceChildren(...(list.length ? list.map(c => h("option", { value: c.pick, "data-icon": c.icon || null },
       [c.name, c.gs != null ? `GS ${c.gs}` : "no GS", c.cp != null ? `CP ${fmtCp(c.cp)}` : null].filter(Boolean).join(" · ")))
       : [h("option", { value: "" }, "No characters in this project — add them in My characters")]));
-    if (list.some(c => c.name === keep)) charSel.value = keep;
+    if (list.some(c => c.pick === keep)) charSel.value = keep;
   };
   // Only activities of the chosen project (+ the ones for all projects) that the character's GS allows;
   // members see only activities whose role they have until they pick "All activities"
@@ -4620,7 +4620,7 @@ function lfgForm(acts, opts) {
     d.showModal();
   };
   // Members creating a group: slot 1 is theirs — role from the class of the chosen character, no requirements, not editable
-  const ownerChar = () => charSel && charSel.value ? myChars().find(x => x.name === charSel.value) : null;
+  const ownerChar = () => charSel && charSel.value ? myChars().find(x => x.pick === charSel.value) : null;
   const drawSlots = () => {
     size.value = String(slots.length);
     if (typeof syncSizeUi === "function") syncSizeUi();
@@ -4991,7 +4991,8 @@ function renderProjects(card, data) {
         if (!await confirmDialog(`Delete the project ${p.name}?`, "Its groups and characters stay in the data, but the project can't be chosen anymore.", "Delete")) return;
         if (await act(rm, () => gApi("DELETE", `/lfg/projects/${p.key}`), "Project deleted.") !== undefined) refresh();
       });
-      return h("tr", {}, h("td", {}, h("b", {}, p.name), p.isDefault ? h("span", { class: "badge ok", style: "margin-left:6px", title: "Holds the characters, groups and panels made before projects" }, "default") : null),
+      return h("tr", {}, h("td", {}, h("b", {}, p.name), p.isDefault ? h("span", { class: "badge ok", style: "margin-left:6px", title: "Holds the characters, groups and panels made before projects" }, "default") : null,
+          p.hasBuilds ? h("span", { class: "badge", style: "margin-left:6px", title: "Characters have builds: two classes with their own GS" }, "builds") : null),
         h("td", {}, p.roles.length ? p.roles.map(r => roleChip(r)) : h("span", { class: "muted small" }, "open to everyone")),
         h("td", { class: "actions" }, edit, " ", rm));
     })))) : empty("No projects yet — everything uses one shared character list."),
@@ -5004,14 +5005,17 @@ function projectDialog(p) {
   const d = dialog();
   const name = h("input", { maxlength: "60", placeholder: "e.g. Aion 2", value: p ? p.name : "" });
   const roles = roleListEditor(p ? p.roles : []);
+  const builds = h("input", { type: "checkbox", class: "switch", checked: !!(p && p.hasBuilds), "aria-label": "Characters have builds" });
   const save = h("button", { class: "btn" }, p ? "💾 Save" : "➕ Add");
   save.addEventListener("click", async () => {
-    if (await act(save, () => gApi("PUT", `/lfg/projects/${p ? p.key : "new"}`, { name: name.value, roleIds: roles.value() }),
+    if (await act(save, () => gApi("PUT", `/lfg/projects/${p ? p.key : "new"}`, { name: name.value, roleIds: roles.value(), hasBuilds: builds.checked }),
       "Project saved.") !== undefined) { d.close(); refresh(); }
   });
   d.replaceChildren(h("h2", {}, p ? `Edit project: ${p.name}` : "New project"),
     h("div", { class: "field" }, h("label", {}, "Name"), name),
     h("div", { class: "field" }, h("label", {}, "Required role (any of) — empty = everyone"), roles.el),
+    h("div", { class: "pref-row" }, h("div", { class: "grow" }, h("b", {}, "Characters have builds"),
+      h("div", { class: "muted small" }, "For games like Where Winds Meet: one character, several builds. A build is two classes with its own GS; members sign up with a build.")), builds),
     p && p.isDefault ? h("p", { class: "muted small" }, "⭐ Default project: it holds the characters, groups and panels made before projects. It stays the default (it can be renamed).") : null,
     h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), save));
   d.showModal();
@@ -5366,11 +5370,18 @@ function classMark(e) {
     : h("span", { title }, e.classIcon);
 }
 
+/** Both classes of a build (one class for an ordinary character), or null when there are no icons. */
+function classMarks(e) {
+  const marks = [classMark(e), e.classIcon2 ? classMark({ classIcon: e.classIcon2, classRole: e.classRole2 }) : null].filter(Boolean);
+  return marks.length > 1 ? h("span", { class: "class-pair" }, marks) : marks[0] || null;
+}
+
 /** Seat of a group in two lines: who (name, Came/No-show, ready) and their character (class, name, GS, CP, note) —
  *  so a narrow card never squeezes the texts on top of each other. */
 function slotInfo(s, readyTitle, withNote) {
   const ready = readyTitle && s.ready && s.attended == null ? h("span", { class: "slot-ready", title: readyTitle }, "🟢") : null;
-  const charLine = [classMark(s), s.character ? h("span", { class: "slot-charname", title: s.character }, s.character) : null,
+  const charLine = [classMarks(s), s.character ? h("span", { class: "slot-charname", title: s.character }, s.character) : null,
+    s.build ? h("span", { class: "muted small build-name", title: `Build: ${s.build}` }, s.build) : null,
     s.gs ? h("span", { class: "gs" }, `GS ${s.gs}`) : null, s.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(s.cp)}`) : null, attBadge(s)].filter(Boolean);
   return h("div", { class: "slot-main" },
     h("div", { class: "slot-who" }, member(s.member), ready),
@@ -8247,7 +8258,8 @@ async function pageHome(main) {
       c.characters.length ? h("div", { class: "char-grid" }, c.characters.slice(0, 6).map(ch => h("div", { class: "char-card" },
         h("span", { class: "char-icon" }, ch.classRole ? (classMark({ classIcon: (c.classRoles.find(r => r.id === ch.classRole.id) || {}).icon, classRole: ch.classRole }) || icon("user-round", 16)) : icon("user-round", 16)),
         h("div", { class: "grow" }, h("b", {}, ch.name), h("div", { class: "muted small" },
-          [ch.classRole && ch.classRole.name, ch.gs ? `GS ${ch.gs}` : null].filter(Boolean).join(" · ") || "no class yet")))))
+          c.hasBuilds ? ch.builds.map(b => b.label).join(", ") || "no builds yet"
+            : [ch.classRole && ch.classRole.name, ch.gs ? `GS ${ch.gs}` : null].filter(Boolean).join(" · ") || "no class yet")))))
         : emptyState("user-plus", "No characters yet", "Add your characters once — then sign up for groups in one click.",
           h("button", { class: "btn", onclick: go("chars") }, icon("plus", 16), "Add a character")));
   }).catch(e => charsCard.replaceChildren(charsCard.firstChild, errorState(e.message)));
@@ -8582,7 +8594,7 @@ function playCard(g) {
     charSel.replaceChildren(...ok.map(c => {
       const x = info[c] || {};
       return h("option", { value: c, "data-icon": x.icon || null },
-        [c, x.gs != null ? `GS ${x.gs}` : null, x.cp != null ? `CP ${fmtCp(x.cp)}` : null].filter(Boolean).join(" · "));
+        [x.label || c, x.gs != null ? `GS ${x.gs}` : null, x.cp != null ? `CP ${fmtCp(x.cp)}` : null].filter(Boolean).join(" · "));
     }), h("option", { value: "" }, "+ New character…"));
     charSel.title = ok.length < characters.length ? `${characters.length - ok.length} character(s) hidden — their class doesn't play this role` : "";
     if (ok.includes(keep)) charSel.value = keep;
@@ -8592,7 +8604,7 @@ function playCard(g) {
   role.addEventListener("change", fillChars);
   if (g.me && ROLE_CHOICES.some(([v]) => v === g.me.role)) role.value = g.me.role;
   fillChars();
-  if (g.me && g.me.character && fits(g.me.character, role.value) && characters.includes(g.me.character)) { charSel.value = g.me.character; sync(); }
+  if (g.me && g.me.pick && fits(g.me.pick, role.value) && characters.includes(g.me.pick)) { charSel.value = g.me.pick; sync(); }
 
   const join = h("button", { class: "btn" }, icon(g.me ? "repeat" : "check", 15), g.me ? "Switch" : "Sign up");
   join.addEventListener("click", async () => {
@@ -8802,6 +8814,58 @@ function gsAge(c, staleDays = 7, pq = "") {
     icon(stale ? "triangle-alert" : "clock", 13), days === 0 ? "GS updated today" : `GS updated ${days} day${days === 1 ? "" : "s"} ago`, stale ? " — time to update" : "", confirm);
 }
 
+/** Builds of a character (projects with builds): list with edit / remove and the Add button. */
+function buildsBox(c, data, pq) {
+  const base = `/me/characters/${encodeURIComponent(c.name)}/builds`;
+  const cls = id => data.classRoles.find(r => r.id === id);
+  const pair = b => classMarks({ classIcon: (cls(b.classRoleId) || {}).icon, classRole: cls(b.classRoleId), classIcon2: (cls(b.classRoleId2) || {}).icon, classRole2: cls(b.classRoleId2) }) || icon("swords", 16);
+  const names = b => [b.classRoleId, b.classRoleId2].map(id => (cls(id) || {}).name || "deleted class").join(" + ");
+  const rows = c.builds.map(b => {
+    const row = h("div", { class: "build-row" }, h("span", { class: "build-icons" }, pair(b)),
+      h("div", { class: "grow" }, h("b", {}, b.name || names(b)), b.name ? h("div", { class: "muted small" }, names(b)) : null),
+      b.gs != null ? h("span", { class: "gs", title: b.gsUpdated ? `Updated ${new Date(b.gsUpdated).toLocaleDateString()}` : null }, `GS ${b.gs}`) : h("span", { class: "muted small" }, "no GS"),
+      h("button", { type: "button", class: "btn ghost icon-only sm", title: "Edit build", "aria-label": `Edit build ${b.label}`, onclick: () => buildDialog(c, data, pq, b) }, icon("pencil", 15)),
+      h("button", { type: "button", class: "btn ghost icon-only sm", title: "Remove build", "aria-label": `Remove build ${b.label}`,
+        onclick: () => removeWithUndo(row, `${b.label} removed.`, () => gApi("DELETE", `${base}/${b.id}${pq}`), refresh) }, icon("trash-2", 15)));
+    return row;
+  });
+  const full = c.builds.length >= data.maxBuilds;
+  return h("div", { class: "field" }, h("label", {}, "Builds"),
+    rows.length ? h("div", { class: "build-list" }, rows) : null,
+    data.classRoles.length < 2 ? h("div", { class: "warn-text small" }, "This project has fewer than two classes — ask an admin to add them (LFG → Classes).")
+      : h("button", { type: "button", class: "btn secondary", disabled: full, title: full ? `Up to ${data.maxBuilds} builds per character` : null,
+        onclick: () => buildDialog(c, data, pq) }, icon("plus", 15), "Add build"));
+}
+
+function buildDialog(c, data, pq, b = null) {
+  const d = dialog();
+  const select = (value, label) => {
+    const el = h("select", { "aria-label": label }, h("option", { value: "" }, "Choose a class"), data.classRoles.map(r => h("option", { value: r.id, "data-icon": r.icon || null }, r.name)));
+    if (data.classRoles.some(r => r.id === value)) el.value = value;
+    return el;
+  };
+  const first = select(b && b.classRoleId, "First class"), second = select(b && b.classRoleId2, "Second class");
+  const name = h("input", { maxlength: String(data.maxBuildName), placeholder: "e.g. PvP, healer", value: b && b.name || "" });
+  const gs = h("input", { type: "number", min: "0", max: "99999", placeholder: "—", value: b && b.gs != null ? b.gs : "" });
+  const save = h("button", { class: "btn" }, icon("save", 15), b ? "Save" : "Add build");
+  save.addEventListener("click", async () => {
+    if (!first.value || !second.value) return toast("Pick two classes.", "warn");
+    if (first.value === second.value) return toast("Pick two different classes.", "warn");
+    if (gs.value !== "" && (Number(gs.value) < 0 || Number(gs.value) > 99999)) return toast("GS: 0–99999.", "warn");
+    const path = `/me/characters/${encodeURIComponent(c.name)}/builds${b ? `/${b.id}` : ""}${pq}`;
+    if (await act(save, () => gApi(b ? "PUT" : "POST", path, { name: name.value, classRoleId: first.value, classRoleId2: second.value, gs: gs.value === "" ? null : Number(gs.value) }),
+      r => r.groupsUpdated ? `Saved. Updated ${r.groupsUpdated} active group(s).` : "Build saved.") !== undefined) { d.close(); refresh(); }
+  });
+  d.replaceChildren(h("h2", {}, b ? `Edit build of ${c.name}` : `New build for ${c.name}`),
+    h("div", { class: "field" }, h("label", {}, "First class"), first),
+    h("div", { class: "field" }, h("label", {}, "Second class"), second),
+    h("div", { class: "char-fields" },
+      h("div", { class: "field" }, h("label", {}, "Name (optional)"), name),
+      h("div", { class: "field gs-field" }, h("label", {}, "GS"), gs)),
+    h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Cancel"), save));
+  d.showModal();
+}
+
 async function pageChars(main) {
   main.append(h("div", { class: "card-head" }, h("h1", {}, "My characters"), h("button", { class: "btn btn-refresh", title: "Reload this page's data", onclick: hardRefresh }, "🔄 Refresh")));
   const holder = h("div", {}, h("div", { class: "card" }, skeletonLines(3)));
@@ -8858,7 +8922,8 @@ async function pageChars(main) {
     const syncIcon = () => {
       const r = data.classRoles.find(x => x.id === cls.value);
       badge.replaceChildren(r && r.icon ? classMark({ classIcon: r.icon, classRole: r }) : icon("user-round", 18));
-      clsName.textContent = r ? r.name : "No class";
+      clsName.textContent = data.hasBuilds ? (c.builds.length ? `${c.builds.length} build${c.builds.length === 1 ? "" : "s"}` : "No builds yet") : r ? r.name : "No class";
+      if (data.hasBuilds) badge.replaceChildren(icon("user-round", 18));
     };
     cls.addEventListener("change", syncIcon);
     syncIcon();
@@ -8887,11 +8952,11 @@ async function pageChars(main) {
       h("div", { class: "char-edit-head" }, badge,
         h("div", { class: "grow" }, h("div", { class: "row", style: "gap:4px;flex-wrap:nowrap" }, h("b", { class: "char-name" }, c.name), rename), clsName),
         h("div", { class: "row", style: "gap:4px;flex-direction:column;align-items:flex-end" },
-          c.gs ? h("span", { class: "gs big" }, `GS ${c.gs}`) : null,
+          c.gs && !data.hasBuilds ? h("span", { class: "gs big" }, `GS ${c.gs}`) : null,
           c.armory && c.armory.combatPower != null ? h("span", { class: "gs big cp" }, `CP ${fmtCp(c.armory.combatPower)}`) : null)),
-      c.gsLocked ? null : gsAge(c, data.gsStaleDays, pq),
+      c.gsLocked || data.hasBuilds ? null : gsAge(c, data.gsStaleDays, pq),
       ap ? armoryBox(c, pq, data.armoryGs, servers, realm) : null,
-      h("div", { class: "char-fields" },
+      data.hasBuilds ? buildsBox(c, data, pq) : h("div", { class: "char-fields" },
         h("div", { class: "field" }, h("label", {}, linkedOk ? "Class · auto" : "Class"), cls),
         h("div", { class: "field gs-field" }, h("label", {}, c.gsLocked ? "GS · auto" : "GS"), gs)),
       ap ? h("div", { class: "char-fields" },
@@ -8965,7 +9030,9 @@ async function pageChars(main) {
   });
   holder.replaceChildren(prefs, projTabs,
     h("div", { class: "row", style: "margin:-6px 0 14px;align-items:center" },
-      h("p", { class: "muted small grow", style: "margin:0" }, "Each game has its own characters. Class — any class of the project (its icon is shown after your name in group posts). GS is checked by group requirements."),
+      h("p", { class: "muted small grow", style: "margin:0" }, data.hasBuilds
+        ? "Add your character once, then its builds: two classes with their own GS. You sign up for groups with a build; both class icons are shown after your name."
+        : "Each game has its own characters. Class — any class of the project (its icon is shown after your name in group posts). GS is checked by group requirements."),
       updAll),
     h("div", { class: "char-edit-grid" }, cards, addCard));
 }
@@ -10480,6 +10547,7 @@ const HELP = {
     features: [["What you can do here", [
       "Keep your list of characters for signups — separately for each project (game), switched with the tabs (🔒 = you don't have the project's role).",
       "Give each character a **class** (any class of the project — its icon is shown after your name in posts), a **GS** (checked by group requirements) and a **note** (only you see it, when picking a character).",
+      "In projects with **builds** (e.g. Where Winds Meet) a character has builds instead of one class: two classes, an optional name and its own GS. You sign up with a build.",
       "Turn group DMs on or off."
     ]]],
     discord: [["The same in Discord", [
@@ -10525,7 +10593,7 @@ const HELP = {
         "**Reserve** when the needed slots are full; the organizer moves people between the group and the reserve (with a DM).",
         "📋 **Invite to group** — ready `/invite Name` commands; 🏰 **Invite to dungeon** — just the names.",
         "**Templates** (admin): activity + slots + requirements, picked in one click in /lfg and on the site.",
-        "**Projects (games)**: each has its own characters, activities, classes, templates, panels and statistics; a project's groups and characters need its role.",
+        "**Projects (games)**: each has its own characters, activities, classes, templates, panels and statistics; a project's groups and characters need its role. **Characters have builds** (in Edit): one character with several builds of two classes.",
         "**Classes**: the admin picks which roles are classes and their icons (emoji, server emoji or the role's own icon) — only the icon is shown after the name.",
         "**Duplicate posts**: every new group is also posted in channels set by the admin (text channels or the chat of a voice channel); admins can add more after publishing. Copies stay in sync and are deleted with the group.",
         "**Requirements**: a required role and/or minimum character **GS** — others go to the reserve.",
@@ -10961,6 +11029,20 @@ function rosterViewSwitch(onChange) {
 }
 function rosterView() { return store.get("gb.rosterView") === "owners" ? "owners" : "characters"; }
 
+// A build is a roster row of its own: one character can take several rows
+const rosterClassNames = r => [r.classRole, r.classRole2].filter(Boolean).map(x => x.name).join(" + ");
+function rosterClassCell(r) {
+  if (!r.classRole) return h("span", { class: "muted" }, "—");
+  const names = rosterClassNames(r);
+  return h("div", {}, h("span", { class: "row", style: "gap:4px" }, classMarks(r), names),
+    r.build && r.build !== names ? h("div", { class: "muted small" }, r.build) : null);
+}
+const rosterChars = rows => new Set(rows.map(r => `${r.member.id}|${r.project}|${r.character}`)).size;
+function rosterCount(rows) {
+  const n = rosterChars(rows), builds = rows.filter(r => r.classRole2).length;
+  return `${n} character(s)${builds ? `, ${builds} build(s)` : ""}`;
+}
+
 /** Roster table in the chosen view. Owners: everyone with a matching character, with all their characters from `all`
  *  (the ones the filters don't match are dimmed), so nobody has to be searched for by hand. */
 function rosterTable(rows, all, cols, projects) {
@@ -10974,9 +11056,10 @@ function rosterTable(rows, all, cols, projects) {
     key: r => r.member.id,
     match: r => matched.has(r),
     head: list => {
-      const hits = list.filter(r => matched.has(r)).length;
+      const hits = list.filter(r => matched.has(r)).length, chars = rosterChars(list), builds = list.filter(r => r.classRole2).length;
       return h("span", { class: "owner-head" }, member(list[0].member), h("span", { class: "muted small" },
-        `${list.length} character${list.length === 1 ? "" : "s"}${hits < list.length ? ` · ${hits} match${hits === 1 ? "es" : ""} the filters` : ""}`));
+        [`${chars} character${chars === 1 ? "" : "s"}`, builds ? `${builds} build${builds === 1 ? "" : "s"}` : null,
+          hits < list.length ? `${hits} match${hits === 1 ? "es" : ""} the filters` : null].filter(Boolean).join(" · ")));
     }
   });
 }
@@ -11030,7 +11113,10 @@ async function guildRoster(holder) {
   const body = h("div", {});
   const fillClasses = () => {
     const seen = new Map();
-    for (const c of d.characters) if (c.classRole && (!project.value || c.project === project.value)) seen.set(c.classRole.id, { ...c.classRole, icon: c.classIcon });
+    for (const c of d.characters) if (!project.value || c.project === project.value) {
+      if (c.classRole) seen.set(c.classRole.id, { ...c.classRole, icon: c.classIcon });
+      if (c.classRole2) seen.set(c.classRole2.id, { ...c.classRole2, icon: c.classIcon2 });
+    }
     const keep = cls.value;
     cls.replaceChildren(h("option", { value: "" }, "Any class"), ...[...seen.values()].sort((a, b) => a.name.localeCompare(b.name)).map(r => h("option", { value: r.id, "data-icon": r.icon || null }, r.name)));
     cls.value = seen.has(keep) ? keep : "";
@@ -11052,20 +11138,20 @@ async function guildRoster(holder) {
     const rows = d.characters.filter(c =>
       (!project.value || c.project === project.value) &&
       (!role.value || c.slotRoles.includes(role.value)) &&
-      (!cls.value || (c.classRole && c.classRole.id === cls.value)) &&
+      (!cls.value || [c.classRole, c.classRole2].some(x => x && x.id === cls.value)) &&
       (minGs.value === "" || (c.gs ?? -1) >= Number(minGs.value)) &&
       (minCp.value === "" || ((c.armory && c.armory.combatPower) ?? -1) >= Number(minCp.value)) &&
       (!srv.value || c.server === srv.value) &&
       (!leg.value || (c.armory && c.armory.legion) === leg.value) &&
       (!onlyHere.checked || c.onServer) &&
-      (!q || c.character.toLowerCase().includes(q) || c.member.name.toLowerCase().includes(q) || (c.armory && (c.armory.legion || "").toLowerCase().includes(q))));
+      (!q || c.character.toLowerCase().includes(q) || (c.build || "").toLowerCase().includes(q) || c.member.name.toLowerCase().includes(q) || (c.armory && (c.armory.legion || "").toLowerCase().includes(q))));
     const players = new Set(rows.map(r => r.member.id)).size;
-    body.replaceChildren(h("p", { class: "muted small" }, `${rows.length} character(s) of ${players} member(s). `,
+    body.replaceChildren(h("p", { class: "muted small" }, `${rosterCount(rows)} of ${players} member(s). `,
       "The group-role filter uses the class (LFG → Classes: DD / Tank / Sup). GS older than 14 days is marked ⏳."),
       rows.length ? rosterTable(rows, d.characters.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
         ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
-        ["Class", r => r.classRole ? r.classRole.name : "", r => r.classRole ? h("span", { class: "row", style: "gap:4px" }, classMark(r) || null, r.classRole.name) : h("span", { class: "muted" }, "—")],
+        ["Class", r => rosterClassNames(r), rosterClassCell],
         ["Server", r => r.server || "", r => r.server ? serverChip(r.server, r.race) : h("span", { class: "muted" }, "—")],
         ["Legion", r => (r.armory && r.armory.legion) || "", r => r.armory && r.armory.legion ? h("span", { class: "chip legion" }, icon("shield", 12), r.armory.legion) : h("span", { class: "muted" }, "—")],
         ["GS", r => r.gs, r => r.gs == null ? h("span", { class: "muted" }, "—") :
@@ -11194,7 +11280,10 @@ function memberRoster(holder, guild) {
   // Classes of the chosen project (the ones characters have)
   const fillClasses = () => {
     const seen = new Map();
-    for (const c of list) if (c.classRole && (!project.value || c.project === project.value)) seen.set(c.classRole.id, { ...c.classRole, icon: c.classIcon });
+    for (const c of list) if (!project.value || c.project === project.value) {
+      if (c.classRole) seen.set(c.classRole.id, { ...c.classRole, icon: c.classIcon });
+      if (c.classRole2) seen.set(c.classRole2.id, { ...c.classRole2, icon: c.classIcon2 });
+    }
     const keep = cls.value;
     cls.replaceChildren(h("option", { value: "" }, "Any class"), ...[...seen.values()].sort((a, b) => a.name.localeCompare(b.name)).map(r => h("option", { value: r.id, "data-icon": r.icon || null }, r.name)));
     cls.value = seen.has(keep) ? keep : "";
@@ -11213,17 +11302,17 @@ function memberRoster(holder, guild) {
     store.set("gb.mRosterProject", project.value);
     const q = search.value.trim().toLowerCase();
     const rows = list.filter(c => (!project.value || c.project === project.value) && (!role.value || c.slotRoles.includes(role.value)) &&
-      (!cls.value || (c.classRole && c.classRole.id === cls.value)) &&
+      (!cls.value || [c.classRole, c.classRole2].some(x => x && x.id === cls.value)) &&
       (minGs.value === "" || (c.gs ?? -1) >= Number(minGs.value)) &&
       (minCp.value === "" || ((c.armory && c.armory.combatPower) ?? -1) >= Number(minCp.value)) &&
       (!srv.value || c.server === srv.value) &&
       (!leg.value || (c.armory && c.armory.legion) === leg.value) &&
-      (!q || c.character.toLowerCase().includes(q) || c.member.name.toLowerCase().includes(q)));
-    body.replaceChildren(h("p", { class: "muted small" }, `${rows.length} character(s). Find a tank or a healer for your group.`),
+      (!q || c.character.toLowerCase().includes(q) || (c.build || "").toLowerCase().includes(q) || c.member.name.toLowerCase().includes(q)));
+    body.replaceChildren(h("p", { class: "muted small" }, `${rosterCount(rows)}. Find a tank or a healer for your group.`),
       rows.length ? rosterTable(rows, list.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
         ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
-        ["Class", r => r.classRole ? r.classRole.name : "", r => r.classRole ? h("span", { class: "row", style: "gap:4px" }, classMark(r) || null, r.classRole.name) : h("span", { class: "muted" }, "—")],
+        ["Class", r => rosterClassNames(r), rosterClassCell],
         ["Server", r => r.server || "", r => r.server ? serverChip(r.server, r.race) : h("span", { class: "muted" }, "—")],
         ["Legion", r => (r.armory && r.armory.legion) || "", r => r.armory && r.armory.legion ? h("span", { class: "chip legion" }, icon("shield", 12), r.armory.legion) : h("span", { class: "muted" }, "—")],
         ["GS", r => r.gs, r => r.gs == null ? h("span", { class: "muted" }, "—") : String(r.gs)],

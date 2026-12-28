@@ -16,6 +16,8 @@ public sealed class LfgProject
     public string Name { get; set; } = "";
     /// <summary>Нужна одна из ролей. Пусто — проект открыт всем.</summary>
     public List<ulong> RoleIds { get; set; } = [];
+    /// <summary>У персонажа есть билды — пары классов со своим GS (WWM). Записываются в сбор билдом.</summary>
+    public bool HasBuilds { get; set; }
 }
 
 public sealed class GuildLfgSetup
@@ -84,6 +86,9 @@ public sealed class LfgProjectStore
         var effective = Effective(guildId, projectKey);
         return effective is null || effective.Key == DefaultKey(guildId) ? null : effective.Key;
     }
+
+    /// <summary>Включены ли билды в проекте (ключ проекта или хранения персонажей; null — проект по умолчанию).</summary>
+    public bool HasBuilds(ulong guildId, string? projectKey) => Effective(guildId, projectKey)?.HasBuilds == true;
 
     /// <summary>Есть ли у участника роль проекта (проект без ролей — открыт всем).</summary>
     public static bool CanUse(SocketGuildUser? member, LfgProject? project) =>
@@ -197,6 +202,18 @@ public sealed class LfgProjectStore
         return !EffectiveClassSlotRoles(guildId, projectKey).TryGetValue(id, out var roles) || roles.Count == 0 || roles.Contains(role);
     }
 
+    /// <summary>Персонаж или билд может играть роль, если её играет хотя бы один из его классов (классов нет — любую).</summary>
+    public bool ClassFits(ulong guildId, string? projectKey, IReadOnlyList<ulong> classIds, SlotRole role) =>
+        classIds.Count == 0 || classIds.Any(id => ClassFits(guildId, projectKey, id, role));
+
+    /// <summary>Роли в группе всех классов персонажа или билда. any — хотя бы один класс без заданных ролей (играет любую).</summary>
+    public List<SlotRole> SlotRolesOf(ulong guildId, string? projectKey, IReadOnlyList<ulong> classIds, out bool any)
+    {
+        var map = EffectiveClassSlotRoles(guildId, projectKey);
+        any = classIds.Count == 0 || classIds.Any(id => !map.TryGetValue(id, out var own) || own.Count == 0);
+        return classIds.SelectMany(id => map.TryGetValue(id, out var own) ? own : []).Distinct().ToList();
+    }
+
     /// <summary>Роли в группе классов, действующих в проекте (свои классы проекта, иначе общие).</summary>
     public IReadOnlyDictionary<ulong, List<SlotRole>> EffectiveClassSlotRoles(ulong guildId, string? projectKey)
     {
@@ -279,7 +296,7 @@ public sealed class LfgProjectStore
         return g;
     }
 
-    private static LfgProject Clone(LfgProject p) => new() { Key = p.Key, Name = p.Name, RoleIds = p.RoleIds.ToList() };
+    private static LfgProject Clone(LfgProject p) => new() { Key = p.Key, Name = p.Name, RoleIds = p.RoleIds.ToList(), HasBuilds = p.HasBuilds };
 
     private void Write()
     {

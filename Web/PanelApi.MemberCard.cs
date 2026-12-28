@@ -30,11 +30,12 @@ public static partial class PanelApi
             string ProjectName(string? scope) =>
                 projectList.FirstOrDefault(p => p.Key == (scope ?? defKey))?.Name ?? (scope ?? "—");
 
-            var characters = chars.All(guildId).Where(c => c.UserId == id).Select(c => new
+            var characters = chars.AllPlays(guildId, scope => projectList.FirstOrDefault(p => p.Key == (scope ?? defKey))?.HasBuilds == true).Where(c => c.UserId == id).Select(c => new
             {
                 name = c.Name,
                 project = ProjectName(c.Scope),
                 classRole = c.Info?.ClassRoleId is { } cr ? Role(guild, cr) : null,
+                build = c.Info?.Build is { } b ? LfgSignupService.BuildLabel(guild, b) : null,
                 gs = c.Info?.Gs,
                 cp = c.Info?.Armory is { Error: null } a ? a.CombatPower : null,
                 level = c.Info?.Armory is { Error: null } a2 ? a2.Level : (int?)null,
