@@ -108,6 +108,14 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
         return list;
     }
 
+    /// <summary>Каналы, названия которых разошлись с активным пресетом (ждущие переименования не считаются).</summary>
+    public int Differs(SocketGuild guild, GuildChannelNames g)
+    {
+        if (g.Find(g.ActiveId) is not { } active) return 0;
+        var waiting = g.Queue.Select(q => q.ChannelId).ToHashSet();
+        return Changes(guild, g, active).Count(c => !waiting.Contains(c.ChannelId));
+    }
+
     private static bool IsNamed(GuildChannelNames g, SocketGuildChannel channel, string name)
     {
         var wanted = AsDiscordWrites(channel, name);
@@ -123,7 +131,7 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             if (g.Find(presetId) is not { } preset) return null;
             var changes = Changes(guild, g, preset);
             Start(guild, g, changes, preset.Name);
-            g.ActiveId = preset.Id;
+            g.SetActive(preset.Id);
             if (auto) g.AutoTargetId = preset.Id;
             return changes.Count;
         });
@@ -169,7 +177,7 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
             if (g.Snapshots.Find(s => s.Id == snapshotId) is not { } snapshot) return null;
             var changes = Changes(guild, snapshot);
             Start(guild, g, changes, "names put back");
-            g.ActiveId = g.Find(snapshot.ActiveId)?.Id;
+            g.SetActive(g.Find(snapshot.ActiveId)?.Id);
             return changes.Count;
         });
         Wake();
@@ -187,7 +195,7 @@ public sealed class ChannelNamesService(DiscordSocketClient client, ChannelNames
                 .Select(p => new Change(p.Key, pool[p.Key].Name, p.Value)).ToList();
             if (changes.Count > 0) TakeSnapshot(guild, g, "names put back");
             Enqueue(g, changes);
-            g.ActiveId = g.PreviousActiveId;
+            g.SetActive(g.PreviousActiveId);
             g.PreviousActiveId = null;
             g.Previous = new();
             return changes.Count;

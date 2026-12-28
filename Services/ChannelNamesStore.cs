@@ -71,6 +71,8 @@ public sealed class GuildChannelNames
     public List<ChannelNamePreset> Presets { get; set; } = [];
     /// <summary>Последний применённый пресет (null — ещё не применяли или названия вернули).</summary>
     public string? ActiveId { get; set; }
+    /// <summary>С какого времени он стоит; null — неизвестно (применён до появления этого поля).</summary>
+    public DateTimeOffset? ActiveSince { get; set; }
 
     /// <summary>Автосмена по датам.</summary>
     public bool AutoSwitch { get; set; }
@@ -88,6 +90,14 @@ public sealed class GuildChannelNames
 
     /// <summary>Снапшоты, новые первыми.</summary>
     public List<ChannelNamesSnapshot> Snapshots { get; set; } = [];
+
+    /// <summary>Сменить активный пресет; время меняется, только если пресет другой.</summary>
+    public void SetActive(string? presetId)
+    {
+        if (ActiveId == presetId) return;
+        ActiveId = presetId;
+        ActiveSince = presetId is null ? null : DateTimeOffset.UtcNow;
+    }
 
     public ChannelNamePreset? Default => Presets.Find(p => p.IsDefault);
     public ChannelNamePreset? Find(string? id) => Presets.Find(p => p.Id == id);

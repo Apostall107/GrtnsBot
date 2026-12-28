@@ -3291,6 +3291,8 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
 /* ---------- Channel names ---------- */
 .names-status { gap: 12px; margin-bottom: 8px; }
 .names-back { margin-left: auto; }
+.names-differs { border: 0; font-family: inherit; cursor: pointer; }
+.tabs .btn.names-active { border-color: rgba(34, 197, 139, .6); }
 .names-note { margin-bottom: 10px; color: var(--text-secondary); }
 .names-note.error-text { color: var(--danger); }
 .names-period { margin-bottom: 14px; }
