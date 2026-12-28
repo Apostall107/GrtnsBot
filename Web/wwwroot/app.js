@@ -401,7 +401,7 @@ async function memberCard(userId) {
     h("div", { class: "mc-grid" },
       sec("user-round", "cyan", "Characters", c.characters.length, c.characters.length ? capped(c.characters.map(ch =>
         h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: ch.name }, ch.name), h("span", { class: "muted small" }, ch.build ? `${ch.build} · ${ch.project}` : ch.classRole ? `@${ch.classRole.name} · ${ch.project}` : ch.project)),
-          h("div", { class: "mc-row-side" }, shotsButton(ch.shots, { user: m.id, project: ch.projectKey, character: ch.name, build: ch.buildId, title: ch.build ? `${ch.name}, ${ch.build}` : ch.name }), ch.gs ? h("span", { class: "gs" }, `GS ${ch.gs}`) : null, ch.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(ch.cp)}`) : null)))) : none("No characters yet.")),
+          h("div", { class: "mc-row-side" }, rowGuide(ch, ch.projectKey), shotsButton(ch.shots, { user: m.id, project: ch.projectKey, character: ch.name, build: ch.buildId, title: ch.build ? `${ch.name}, ${ch.build}` : ch.name }), ch.gs ? h("span", { class: "gs" }, `GS ${ch.gs}`) : null, ch.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(ch.cp)}`) : null)))) : none("No characters yet.")),
       sec("swords", "violet", "Groups now", c.groups.length, c.groups.length ? capped(c.groups.map(g =>
         h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: g.activity }, g.activity),
           h("span", { class: "muted small" }, [g.character, g.startsAt ? fmtDate(g.startsAt) : "no time"].filter(Boolean).join(" · "))),
@@ -4367,12 +4367,15 @@ async function pageLfg(main) {
   }
 
   // Разделы проекта: группы, активности и панель, классы, шаблоны, повторяющиеся, статистика
+  const guideCard = card();
+  renderGuides(guideCard, P, project && project.name);
   const lfgSections = [
     ["groups", "users-round", "Active groups", groupsCard],
     ["activities", "swords", "Activities & panel", h("div", { class: "grid-main" }, actCard, h("div", {}, panelCard(), mode === "all" ? channelCard() : null, voiceCard(), mirrorCard()))],
     ["recurring", "repeat", "Recurring", recCard],
     ["templates", "clipboard-list", "Templates", tplCard],
     ["classes", "drama", "Classes", classCard],
+    ["guides", "book-open", "Guides", guideCard],
     ["stats", "chart-column", "Statistics", statsCard]
   ];
   if (mode === "all") {
@@ -5398,11 +5401,11 @@ function classMarks(e) {
 
 /** Seat of a group in two lines: who (name, Came/No-show, ready) and their character (class, name, GS, CP, note) —
  *  so a narrow card never squeezes the texts on top of each other. */
-function slotInfo(s, readyTitle, withNote) {
+function slotInfo(s, readyTitle, withNote, project = null) {
   const ready = readyTitle && s.ready && s.attended == null ? h("span", { class: "slot-ready", title: readyTitle }, "🟢") : null;
   const charLine = [classMarks(s), s.character ? h("span", { class: "slot-charname", title: s.character }, s.character) : null,
     s.build ? h("span", { class: "muted small build-name", title: `Build: ${s.build}` }, s.build) : null,
-    s.gs ? h("span", { class: "gs" }, `GS ${s.gs}`) : null, s.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(s.cp)}`) : null, attBadge(s)].filter(Boolean);
+    s.gs ? h("span", { class: "gs" }, `GS ${s.gs}`) : null, s.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(s.cp)}`) : null, rowGuide(s, project), attBadge(s)].filter(Boolean);
   return h("div", { class: "slot-main" },
     h("div", { class: "slot-who" }, member(s.member), ready),
     charLine.length ? h("div", { class: "slot-char" }, charLine) : null,
@@ -5519,7 +5522,7 @@ function groupCard(g) {
     h("div", { class: "roster" }, g.slots.map((s, i) => s.member
       ? h("div", { class: `slot taken${attClass(s)}`, "data-slot": i, "data-user": s.member.id },
           h("span", { class: "slot-num" }, i + 1), rolePill(s.role || s.slotRole),
-          slotInfo(s, "Pressed ✅ Ready in the reminder", true), slotTools(
+          slotInfo(s, "Pressed ✅ Ready in the reminder", true, g.projectKey), slotTools(
           g.started ? attendanceButton(s, `/lfg/groups/${gid}/attendance`, g.owner && g.owner.id) : null,
           slotLockButton(s, i, `/lfg/groups/${gid}/slot`),
           tool("pencil", "Change character", rename(s.member, s.character)),
@@ -5532,7 +5535,7 @@ function groupCard(g) {
           openSlotText(s), slotTools(slotLockButton(s, i, `/lfg/groups/${gid}/slot`))))),
     g.reserve.length ? h("details", { class: "reserve", open: true }, h("summary", {}, icon("clock", 14), `Reserve · ${g.reserve.length}`),
       h("div", { class: "roster" }, g.reserve.map(r => h("div", { class: "slot taken reserve-row", "data-reserve": r.member.id },
-        rolePill(r.role || "All"), slotInfo(r, null, true), slotTools(
+        rolePill(r.role || "All"), slotInfo(r, null, true, g.projectKey), slotTools(
         tool("arrow-left", "Move into the group (sends a DM)", () => roster("promote", r.member, "Moved into the group, DM sent.")),
         tool("pencil", "Change character", rename(r.member, r.character)),
         tool("x", "Remove from the reserve", e => removeWithUndo(e.currentTarget.closest(".slot"), `${r.member.name} removed from the reserve.`,
@@ -6686,7 +6689,9 @@ function roomRow(r) {
 
 /** Small Discord-markdown → DOM for previews: **bold**, *italic*, __underline__, ~~strike~~, `code`, # headings, -# small, > quotes,
  *  [text](url), links, mentions (<@id> <@&id> <#id>, by name), <t:unix:F> times, custom emoji. mentions: optional {code: "@name"}. */
-function mdPreview(text, mentions = {}) {
+function mdPreview(text, mentions = {}, live = false) {
+  // live: links can be clicked (real messages); previews only look like Discord
+  const linkEl = (url, label) => live ? h("a", { class: "dc-link", href: url, target: "_blank", rel: "noopener noreferrer" }, label) : h("span", { class: "dc-link" }, label);
   const wrap = h("div", { class: "dc-md" });
   const tsFmt = { t: { hour: "2-digit", minute: "2-digit" }, T: { hour: "2-digit", minute: "2-digit", second: "2-digit" }, d: { day: "2-digit", month: "2-digit", year: "numeric" },
     D: { day: "numeric", month: "long", year: "numeric" }, f: { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" },
@@ -6704,7 +6709,7 @@ function mdPreview(text, mentions = {}) {
       else if (t.startsWith("*")) inline(t.slice(1, -1), el.appendChild(h("i")), noLinks);
       else if (t.startsWith("`")) el.append(h("code", {}, t.slice(1, -1)));
       else if (t.startsWith("[") && noLinks) el.append(t);   // as Discord shows it in a heading: plain text
-      else if (t.startsWith("[")) el.append(h("span", { class: "dc-link" }, t.slice(1, t.indexOf("]"))));
+      else if (t.startsWith("[")) el.append(linkEl(t.slice(t.indexOf("](") + 2, -1), t.slice(1, t.indexOf("]"))));
       else if (/^<a?:/.test(t)) el.append(emojiEl(t, 20));
       else if (t.startsWith("<t:")) {
         const [, unix, style = "f"] = /<t:(-?\d+):?(\w)?>/.exec(t);
@@ -6715,7 +6720,10 @@ function mdPreview(text, mentions = {}) {
         else txt = d.toLocaleString(undefined, tsFmt[style] || tsFmt.f);
         el.append(h("span", { class: "dc-time-chip" }, txt));
       }
-      else if (t.startsWith("http")) el.append(h("span", { class: "dc-link" }, t));
+      else if (t.startsWith("http")) {
+        const url = live ? t.replace(/[).,!?;:]+$/, "") : t;
+        el.append(linkEl(url, url), t.slice(url.length));
+      }
       else if (t.startsWith("<") || t.startsWith("@")) {
         let name = mentions[t];
         if (!name) { const mm = /<@&(\d+)>|<@!?(\d+)>|<#(\d+)>/.exec(t); name = mm ? mentionName(t, mm[1], mm[2], mm[3]).text : t; }
@@ -8574,7 +8582,7 @@ function playCard(g) {
   const roster = h("div", { class: "roster" }, g.slots.map((s, i) => s.member
     ? h("div", { class: `slot taken${s.member.id === meId ? " me" : ""}${attClass(s)}`, "data-slot": i, "data-user": s.member.id },
         h("span", { class: "slot-num" }, i + 1), rolePill(s.role || s.slotRole),
-        slotInfo(s, "Ready", false), slotTools(
+        slotInfo(s, "Ready", false, g.projectKey), slotTools(
         org && g.started ? attendanceButton(s, `/me/groups/${gid}/attendance`, g.owner && g.owner.id) : null,
         org ? slotLockButton(s, i, `/me/groups/${gid}/slot`) : s.locked ? h("span", { class: "slot-lock-mark", title: "Reserved slot" }, icon("lock", 13)) : null,
         org && (!g.owner || s.member.id !== g.owner.id) ? tool("arrow-right", "Move to reserve", () => roster$("toReserve", s.member, "Moved to the reserve.")) : null))
@@ -8587,7 +8595,7 @@ function playCard(g) {
   const reserve = g.reserve.length ? h("details", { class: "reserve", open: org },
     h("summary", {}, icon("clock", 14), `Reserve · ${g.reserve.length}`),
     h("div", { class: "roster" }, g.reserve.map(r => h("div", { class: "slot taken reserve-row", "data-reserve": r.member.id },
-      rolePill(r.role || "All"), slotInfo(r, null, false), slotTools(
+      rolePill(r.role || "All"), slotInfo(r, null, false, g.projectKey), slotTools(
       org ? tool("arrow-left", "Move into the group (sends a DM)", () => roster$("promote", r.member, "Moved into the group, DM sent.")) : null,
       org ? tool("x", "Remove from the reserve", e => removeWithUndo(e.currentTarget.closest(".slot"), `${r.member.name} removed from the reserve.`,
         () => gApi("POST", `/me/groups/${gid}/roster`, { action: "removeReserve", userId: r.member.id }), refresh)) : null))))) : null;
@@ -8915,6 +8923,131 @@ function shotsDialog(of, mine) {
   load();
 }
 
+// ----- Guides of classes and class pairs (threads in Discord, read when opened) -----
+
+const classGuides = { guildId: null, at: 0, list: [], loading: null };
+function loadGuides(fresh = false) {
+  const same = classGuides.guildId === state.guildId;
+  if (!fresh && same && Date.now() - classGuides.at < 120000) return Promise.resolve(classGuides.list);
+  if (!fresh && same && classGuides.loading) return classGuides.loading;
+  const guildId = state.guildId;
+  if (!same) classGuides.list = [];
+  classGuides.guildId = guildId;
+  const run = classGuides.loading = gApi("GET", "/me/guides").catch(() => []).then(list => {
+    if (classGuides.loading !== run) return classGuides.list;   // another server or a newer request
+    Object.assign(classGuides, { list, at: Date.now(), loading: null });
+    return list;
+  });
+  return run;
+}
+
+/** The guide of exactly this pair; without one, the guides of each class. */
+function guidesFor(list, project, classes) {
+  const own = list.filter(g => !project || g.project == null || g.project === project);
+  const pair = classes.length === 2 ? own.filter(g => g.classes.length === 2 && classes.every(c => g.classes.includes(c))) : [];
+  return pair.length ? pair : own.filter(g => g.classes.length === 1 && classes.includes(g.classes[0]));
+}
+
+/** "Guide" button of a class or build; nothing when there is no guide. classes — role ids. */
+function guideButton(project, classes, title) {
+  classes = classes.filter(Boolean);
+  if (!classes.length) return null;
+  const slot = h("span", { class: "guide-slot" });
+  const draw = list => {
+    const found = guidesFor(list, project, classes);
+    slot.replaceChildren(...(found.length ? [h("button", { type: "button", class: "btn ghost icon-only sm", title: `Guide: ${found.map(g => g.title).join(", ")}`, "aria-label": `Guide for ${title}`,
+      onclick: e => { e.stopPropagation(); classGuideDialog(found); } }, icon("book-open", 15))] : []));
+  };
+  if (classGuides.guildId === state.guildId) draw(classGuides.list);
+  if (classGuides.guildId !== state.guildId || Date.now() - classGuides.at >= 120000) loadGuides().then(draw);
+  return slot;
+}
+const rowGuide = (r, project) => guideButton(project, [r.classRole, r.classRole2].map(c => c && c.id), [r.classRole, r.classRole2].filter(Boolean).map(c => c.name).join(" + "));
+
+function classGuideDialog(found) {
+  const d = dialog();
+  d.classList.remove("qs-dialog", "xwide", "page-dialog", "member-card-dialog");
+  d.classList.add("wide");
+  d.onclose = () => d.classList.remove("wide");
+  const head = h("h2", {}, found[0].title), body = h("div", { class: "guide-body" });
+  const open = h("a", { class: "btn", target: "_blank", rel: "noopener" }, icon("external-link", 15), "Open in Discord");
+  let current = 0;
+  const tabs = found.length > 1 ? h("div", { class: "seg guide-tabs", role: "group", "aria-label": "Guides" }) : null;
+  const show = async i => {
+    current = i;
+    const g = found[i];
+    head.textContent = g.title;
+    open.href = g.url;
+    if (tabs) tabs.replaceChildren(...found.map((x, k) => h("button", { type: "button", class: `seg-btn${k === i ? " active" : ""}`, "aria-pressed": String(k === i), onclick: () => show(k) }, x.title)));
+    body.replaceChildren(skeletonLines(4));
+    let t;
+    try { t = await gApi("GET", `/me/guides/${g.id}`); } catch (e) { if (current === i) body.replaceChildren(errorState(e.message)); return; }
+    if (current !== i) return;
+    if (t.hidden) { body.replaceChildren(emptyState("book-open", "Read it in Discord", "The bot isn't allowed to read this text yet. An admin sees how to turn it on in LFG → Guides.")); return; }
+    body.replaceChildren(h("div", { class: "small guide-by" }, `${t.author} · updated ${new Date(t.updated).toLocaleDateString()}`),
+      ...t.messages.map(guideMessage),
+      ...(t.more ? [h("div", { class: "small guide-by" }, "The thread is long: the rest is in Discord.")] : []));
+  };
+  d.replaceChildren(...[head, tabs, body, h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Close"), open)].filter(Boolean));
+  d.showModal();
+  show(0);
+}
+
+function guideMessage(m) {
+  // <https://…> — a link without a preview in Discord
+  const md = text => mdPreview(String(text || "").replace(/<(https?:\/\/[^>\s]+)>/g, "$1"), m.mentions, true);
+  const web = url => /^https?:\/\//i.test(url || "") ? url : null;
+  return h("div", { class: "guide-msg" },
+    m.content ? md(m.content) : null,
+    m.files.map(f => f.image ? h("a", { href: f.url, target: "_blank", rel: "noopener", title: "Open full size" }, h("img", { class: "guide-img", src: f.url, alt: f.name, loading: "lazy" }))
+      : h("a", { class: "chip", href: f.url, target: "_blank", rel: "noopener" }, icon("file-text", 13), f.name)),
+    m.embeds.map(e => h("div", { class: "dc-embed", style: `border-left-color:${e.color || "#4e5058"}` }, h("div", { class: "dc-embed-main" },
+      e.title ? h("div", { class: "dc-embed-title" }, web(e.url) ? h("a", { class: "dc-link", href: e.url, target: "_blank", rel: "noopener" }, e.title) : e.title) : null,
+      e.description ? md(e.description) : null,
+      e.fields.map(f => h("div", {}, h("b", {}, f.name), md(f.value)))))));
+}
+
+/** LFG → Guides: threads linked to the classes of a project. */
+async function renderGuides(card, project, name) {
+  const title = `📖 Class guides${name ? ` · ${name}` : ""}`;
+  const q = project ? `?project=${encodeURIComponent(project)}` : "";
+  let data;
+  try { data = await gApi("GET", `/lfg/guides${q}`); } catch (e) { card.replaceChildren(h("h2", {}, title), errorState(e.message)); return; }
+  const reload = () => { loadGuides(true); return renderGuides(card, project, name); };
+  const option = c => h("option", { value: c.role.id, "data-icon": c.icon || null }, c.role.name);
+  const first = h("select", { "aria-label": "Class" }, h("option", { value: "" }, "Choose a class"), data.classes.map(option));
+  const second = data.hasBuilds ? h("select", { "aria-label": "Second class" }, h("option", { value: "" }, "Any second class"), data.classes.map(option)) : null;
+  const link = h("input", { placeholder: "https://discord.com/channels/…", "aria-label": "Link to the thread", style: "flex:1;min-width:220px" });
+  const add = h("button", { class: "btn" }, icon("link", 15), "Link guide");
+  add.addEventListener("click", async () => {
+    if (!first.value) return toast("Choose a class.", "warn");
+    if (second && second.value === first.value) return toast("Choose two different classes.", "warn");
+    if (!link.value.trim()) return toast("Paste a link to the thread.", "warn");
+    if (await act(add, () => gApi("PUT", `/lfg/guides${q}`, { classRoleId: first.value, classRoleId2: second && second.value || null, link: link.value.trim() }),
+      r => r.hidden ? `Linked: ${r.title}. Its text is hidden from the bot until Message Content Intent is on.` : `Linked: ${r.title}.`) !== undefined) reload();
+  });
+  const rows = data.guides.map(g => {
+    const pair = [g.first, g.second].filter(Boolean);
+    const names = pair.map(c => c.role.name).join(" + ");
+    const row = h("div", { class: "build-row" },
+      h("span", { class: "build-icons" }, classMarks({ classIcon: g.first.icon, classRole: g.first.role, classIcon2: g.second && g.second.icon, classRole2: g.second && g.second.role }) || icon("swords", 16)),
+      h("div", { class: "grow" }, h("b", {}, names), h("div", { class: "small guide-by" }, g.title)),
+      h("a", { class: "btn ghost icon-only sm", href: g.url, target: "_blank", rel: "noopener", title: "Open in Discord", "aria-label": `Open the guide of ${names} in Discord` }, icon("external-link", 15)),
+      h("button", { type: "button", class: "btn ghost icon-only sm", title: "Unlink", "aria-label": `Unlink the guide of ${names}`,
+        onclick: () => removeWithUndo(row, `Guide of ${names} unlinked.`, () => gApi("DELETE", `/lfg/guides/${g.id}${q}`), reload) }, icon("trash-2", 15)));
+    return row;
+  });
+  card.replaceChildren(...[h("h2", {}, title),
+    h("p", { class: "muted small" }, "Link a Discord thread once, and a guide button appears next to every character and build with that class. ",
+      data.hasBuilds ? "A build shows the guide of its pair; without one, the guides of each class. " : "",
+      "The site shows the messages of the thread's author; comments of others stay in Discord. Everyone with access to the project can read a linked guide, also from a private thread."),
+    data.contentAllowed === false ? h("div", { class: "warn-text small", style: "margin-bottom:10px" },
+      "The bot can't read other people's messages yet, so only Open in Discord works. Turn on Message Content Intent: discord.com/developers → your app → Bot → Privileged Gateway Intents.") : null,
+    rows.length ? h("div", { class: "build-list" }, rows) : emptyState("book-open", "No guides yet", ""),
+    data.classes.length ? h("div", { class: "row", style: "flex-wrap:wrap;margin-top:8px" }, first, second, link, add)
+      : h("div", { class: "warn-text small" }, "Add classes first (the Classes tab).")].filter(Boolean));
+}
+
 /** Builds of a character (projects with builds): list with edit / remove and the Add button. */
 function buildsBox(c, data, pq) {
   const base = `/me/characters/${encodeURIComponent(c.name)}/builds`;
@@ -8925,6 +9058,7 @@ function buildsBox(c, data, pq) {
     const row = h("div", { class: "build-row" }, h("span", { class: "build-icons" }, pair(b)),
       h("div", { class: "grow" }, h("b", {}, b.name || names(b)), b.name ? h("div", { class: "muted small" }, names(b)) : null),
       b.gs != null ? h("span", { class: "gs", title: b.gsUpdated ? `Updated ${new Date(b.gsUpdated).toLocaleDateString()}` : null }, `GS ${b.gs}`) : h("span", { class: "muted small" }, "no GS"),
+      guideButton(data.project, [b.classRoleId, b.classRoleId2], names(b)),
       shotsButton(b.shots, { project: data.project, character: c.name, build: b.id, title: `${c.name}, ${b.label}` }, true, data.maxShots),
       h("button", { type: "button", class: "btn ghost icon-only sm", title: "Edit build", "aria-label": `Edit build ${b.label}`, onclick: () => buildDialog(c, data, pq, b) }, icon("pencil", 15)),
       h("button", { type: "button", class: "btn ghost icon-only sm", title: "Remove build", "aria-label": `Remove build ${b.label}`,
@@ -9052,7 +9186,8 @@ async function pageChars(main) {
     });
     return tracker.attach(h("div", { class: "card char-edit" },
       h("div", { class: "char-edit-head" }, badge,
-        h("div", { class: "grow" }, h("div", { class: "row", style: "gap:4px;flex-wrap:nowrap" }, h("b", { class: "char-name" }, c.name), rename), clsName),
+        h("div", { class: "grow" }, h("div", { class: "row", style: "gap:4px;flex-wrap:nowrap" }, h("b", { class: "char-name" }, c.name), rename),
+          h("div", { class: "row", style: "gap:4px;min-height:0" }, clsName, data.hasBuilds || !c.classRole ? null : guideButton(data.project, [c.classRole.id], c.classRole.name))),
         h("div", { class: "row", style: "gap:4px;flex-direction:column;align-items:flex-end" },
           c.gs && !data.hasBuilds ? h("span", { class: "gs big" }, `GS ${c.gs}`) : null,
           c.armory && c.armory.combatPower != null ? h("span", { class: "gs big cp" }, `CP ${fmtCp(c.armory.combatPower)}`) : null)),
@@ -10698,6 +10833,7 @@ const HELP = {
         "**Templates** (admin): activity + slots + requirements, picked in one click in /lfg and on the site.",
         "**Projects (games)**: each has its own characters, activities, classes, templates, panels and statistics; a project's groups and characters need its role. **Characters have builds** (in Edit): one character with several builds of two classes.",
         "**Screenshots**: up to 3 per character (per build in projects with builds), added in My characters and seen by everyone with access to the project. They need a private channel: LFG → ⚙️ General → Settings.",
+        "**Guides**: an admin links a Discord thread to a class or a pair of classes (LFG → project → Guides); a 📖 button next to matching characters and builds opens it on the site.",
         "**Classes**: the admin picks which roles are classes and their icons (emoji, server emoji or the role's own icon) — only the icon is shown after the name.",
         "**Duplicate posts**: every new group is also posted in channels set by the admin (text channels or the chat of a voice channel); admins can add more after publishing. Copies stay in sync and are deleted with the group.",
         "**Requirements**: a required role and/or minimum character **GS** — others go to the reserve.",
@@ -11138,7 +11274,7 @@ const rosterClassNames = r => [r.classRole, r.classRole2].filter(Boolean).map(x 
 function rosterClassCell(r) {
   if (!r.classRole) return h("span", { class: "muted" }, "—");
   const names = rosterClassNames(r);
-  return h("div", {}, h("span", { class: "row", style: "gap:4px" }, classMarks(r), names),
+  return h("div", {}, h("span", { class: "row", style: "gap:4px" }, classMarks(r), names, rowGuide(r, r.project)),
     r.build && r.build !== names ? h("div", { class: "muted small" }, r.build) : null);
 }
 const rosterChars = rows => new Set(rows.map(r => `${r.member.id}|${r.project}|${r.character}`)).size;

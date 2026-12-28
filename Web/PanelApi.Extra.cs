@@ -1054,6 +1054,8 @@ public static partial class PanelApi
         ("DELETE", "/me/characters/{name}/builds/{id}", "lfg", "Removed a character build (site)"),
         ("POST", "/me/characters/{name}/shots", "lfg", "Added a character screenshot (site)"),
         ("DELETE", "/me/characters/{name}/shots/{id}", "lfg", "Removed a character screenshot (site)"),
+        ("PUT", "/lfg/guides", "lfg", "Linked a class guide"),
+        ("DELETE", "/lfg/guides/{id}", "lfg", "Removed a class guide"),
         ("PUT", "/lfg/shots-channel", "lfg", "Changed the screenshots channel"),
         ("POST", "/me/characters/{name}/gs-confirm", "lfg", "Confirmed GS is current (site)"),
         ("POST", "/me/characters/{name}/armory", "lfg", "Linked character to the official armory (site)"),
