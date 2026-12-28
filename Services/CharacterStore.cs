@@ -4,6 +4,9 @@ using Microsoft.Extensions.Configuration;
 
 namespace LfgBot.Services;
 
+/// <summary>Скриншот персонажа или билда: сообщение бота с файлом в закрытом канале Discord (сам файл на сервере не хранится).</summary>
+public sealed record Screenshot(ulong MessageId, ulong ChannelId, DateTimeOffset At);
+
 /// <summary>
 /// Билд персонажа (проекты с <see cref="LfgProject.HasBuilds"/>, например WWM): два класса и свой GS.
 /// Порядок классов не важен: A + B и B + A — одна и та же пара (<see cref="SamePair"/>).
@@ -16,6 +19,7 @@ public sealed record CharacterBuild
     public ulong ClassRoleId2 { get; init; }
     public int? Gs { get; init; }
     public DateTimeOffset? GsUpdatedAt { get; init; }
+    public List<Screenshot>? Shots { get; init; }
 
     public bool SamePair(CharacterBuild other) =>
         (ClassRoleId == other.ClassRoleId && ClassRoleId2 == other.ClassRoleId2) ||
@@ -38,6 +42,12 @@ public sealed class CharacterInfo
     public int? ServerId { get; set; }
     /// <summary>Билды персонажа (null — нет). Показываются только в проектах, где билды включены.</summary>
     public List<CharacterBuild>? Builds { get; set; }
+    /// <summary>Скриншоты самого персонажа (в проектах с билдами они у билдов).</summary>
+    public List<Screenshot>? Shots { get; set; }
+    /// <summary>Все скриншоты: персонажа и его билдов.</summary>
+    [JsonIgnore] public IReadOnlyList<Screenshot> AllShots => [.. Shots ?? [], .. (Builds ?? []).SelectMany(b => b.Shots ?? [])];
+    /// <summary>Сколько скриншотов у того, чем играют: у билда или у самого персонажа.</summary>
+    [JsonIgnore] public int ShotCount => (Build is { } b ? b.Shots : Shots)?.Count ?? 0;
 
     /// <summary>Билд, с которым персонаж играет (только в результате <see cref="CharacterStore.GetPlay"/>): класс и GS — его.</summary>
     [JsonIgnore] public CharacterBuild? Build { get; set; }
@@ -46,12 +56,13 @@ public sealed class CharacterInfo
         Build is { } b ? [b.ClassRoleId, b.ClassRoleId2] : ClassRoleId is { } id ? [id] : [];
 
     public bool IsEmpty => ClassRoleId is null && Comment is null && Gs is null && Armory is null && Race is null && ServerId is null &&
-                           Builds is not { Count: > 0 };
+                           Builds is not { Count: > 0 } && Shots is not { Count: > 0 };
 
     public CharacterInfo Copy() => new()
     {
         ClassRoleId = ClassRoleId, Comment = Comment, Gs = Gs, GsUpdatedAt = GsUpdatedAt, Race = Race, ServerId = ServerId,
-        Armory = Armory is null ? null : Armory with { }, Builds = Builds?.ToList(), Build = Build
+        Armory = Armory is null ? null : Armory with { }, Builds = Builds?.ToList(), Build = Build,
+        Shots = Shots?.ToList()
     };
 
     /// <summary>Копия с классом и GS билда.</summary>
@@ -98,6 +109,7 @@ public sealed class CharacterStore
     // В выпадающем списке максимум 25 пунктов, один занят «Новым персонажем»
     public const int MaxPerUser = 24;
     public const int MaxNameLength = 32;
+    public const int MaxShots = 3;
     public const int MaxBuilds = 10;
     public const int MaxBuildNameLength = 30;
 
@@ -177,7 +189,7 @@ public sealed class CharacterStore
             {
                 var at = builds.FindIndex(b => b.Id == build.Id);
                 if (at < 0) return Tx.Get(guildId, "char.buildNotFound");
-                builds[at] = build;
+                builds[at] = build with { Shots = builds[at].Shots };
             }
             id = build.Id;
             info.Builds = builds;
@@ -199,6 +211,54 @@ public sealed class CharacterStore
             SaveInfo();
             return true;
         }
+    }
+
+    /// <summary>Скриншоты персонажа (buildId — билда). null — такого персонажа или билда нет.</summary>
+    public IReadOnlyList<Screenshot>? Shots(ulong guildId, ulong userId, string name, string? buildId, string? scope = null)
+    {
+        lock (_lock)
+        {
+            if (!Exists(guildId, userId, name, scope)) return null;
+            _info.TryGetValue(InfoKey(guildId, userId, name, scope), out var info);
+            if (buildId is null) return info?.Shots?.ToList() ?? [];
+            return info?.Builds?.Find(b => b.Id == buildId) is { } build ? build.Shots?.ToList() ?? [] : null;
+        }
+    }
+
+    /// <summary>false — нет персонажа/билда или место уже занято.</summary>
+    public bool AddShot(ulong guildId, ulong userId, string name, string? buildId, Screenshot shot, string? scope = null)
+    {
+        lock (_lock)
+        {
+            if (Shots(guildId, userId, name, buildId, scope) is not { } list || list.Count >= MaxShots) return false;
+            SetShots(InfoKey(guildId, userId, name, scope), buildId, [.. list, shot]);
+            return true;
+        }
+    }
+
+    /// <summary>Убрать скриншот; возвращает его, чтобы удалить и сообщение. null — такого нет.</summary>
+    public Screenshot? RemoveShot(ulong guildId, ulong userId, string name, string? buildId, ulong messageId, string? scope = null)
+    {
+        lock (_lock)
+        {
+            if (Shots(guildId, userId, name, buildId, scope) is not { } list || list.FirstOrDefault(s => s.MessageId == messageId) is not { } shot) return null;
+            SetShots(InfoKey(guildId, userId, name, scope), buildId, list.Where(s => s != shot).ToList());
+            return shot;
+        }
+    }
+
+    private bool Exists(ulong guildId, ulong userId, string name, string? scope) =>
+        _data.TryGetValue(Key(guildId, userId, scope), out var names) && names.Any(n => n.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private void SetShots(string key, string? buildId, List<Screenshot> shots)
+    {
+        var value = shots.Count > 0 ? shots : null;
+        if (!_info.TryGetValue(key, out var info)) info = new CharacterInfo();
+        if (buildId is null) info.Shots = value;
+        else info.Builds = info.Builds!.Select(b => b.Id == buildId ? b with { Shots = value } : b).ToList();
+        if (info.IsEmpty) _info.Remove(key);
+        else _info[key] = info;
+        SaveInfo();
     }
 
     /// <summary>Класс и заметка персонажа (null — не заданы).</summary>
@@ -421,10 +481,15 @@ public sealed class CharacterStore
                 Save();
             }
             var infoKey = InfoKey(guildId, userId, name, scope);
-            var hasInfo = _info.ContainsKey(infoKey);
+            var hasInfo = _info.TryGetValue(infoKey, out var old);
             if (info is { IsEmpty: false } && (!hasInfo || overwrite))
             {
-                _info[infoKey] = info.Copy();
+                var copy = info.Copy();
+                // Скриншотов в файле нет: свои остаются у персонажа и у билдов с той же парой и названием
+                copy.Shots = old?.Shots;
+                copy.Builds = copy.Builds?.Select(b => old?.Builds?.Find(o => o.SamePair(b) && string.Equals(o.Name, b.Name, StringComparison.OrdinalIgnoreCase)) is { } same
+                    ? b with { Shots = same.Shots } : b).ToList();
+                _info[infoKey] = copy;
                 SaveInfo();
                 return exists ? "updated" : "added";
             }

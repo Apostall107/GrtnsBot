@@ -401,7 +401,7 @@ async function memberCard(userId) {
     h("div", { class: "mc-grid" },
       sec("user-round", "cyan", "Characters", c.characters.length, c.characters.length ? capped(c.characters.map(ch =>
         h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: ch.name }, ch.name), h("span", { class: "muted small" }, ch.build ? `${ch.build} · ${ch.project}` : ch.classRole ? `@${ch.classRole.name} · ${ch.project}` : ch.project)),
-          h("div", { class: "mc-row-side" }, ch.gs ? h("span", { class: "gs" }, `GS ${ch.gs}`) : null, ch.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(ch.cp)}`) : null)))) : none("No characters yet.")),
+          h("div", { class: "mc-row-side" }, shotsButton(ch.shots, { user: m.id, project: ch.projectKey, character: ch.name, build: ch.buildId, title: ch.build ? `${ch.name}, ${ch.build}` : ch.name }), ch.gs ? h("span", { class: "gs" }, `GS ${ch.gs}`) : null, ch.cp ? h("span", { class: "gs cp" }, `CP ${fmtCp(ch.cp)}`) : null)))) : none("No characters yet.")),
       sec("swords", "violet", "Groups now", c.groups.length, c.groups.length ? capped(c.groups.map(g =>
         h("div", { class: "mc-row" }, h("div", { class: "mc-row-main" }, h("b", { title: g.activity }, g.activity),
           h("span", { class: "muted small" }, [g.character, g.startsAt ? fmtDate(g.startsAt) : "no time"].filter(Boolean).join(" · "))),
@@ -4919,6 +4919,25 @@ async function renderArmoryPrefs(card) {
   showStatus(d.bulk);
 }
 
+/** Private channel for the screenshots of characters and builds: applied at once, apart from the Save button of the card. */
+function shotsChannelField() {
+  const box = h("div", { class: "field", style: "margin-top:10px" }, h("label", {}, "🖼️ Screenshots of characters and builds"));
+  const row = h("div", { class: "row", style: "flex-wrap:wrap" }, skeletonLines(1));
+  box.append(row, h("span", { class: "muted small" }, "Members add screenshots in My characters. The files are kept in this private Discord channel, not on the bot's server; deleting the channel or a message removes the pictures. After a channel change the old pictures stay in the old channel."));
+  const draw = cur => {
+    const sel = channelSelect("text", "Off — no channel");
+    if (cur.channelId && ![...sel.options].some(o => o.value === cur.channelId)) sel.append(h("option", { value: cur.channelId }, `#${cur.channel}`));
+    sel.value = cur.channelId || "";
+    const set = async (btn, body, text) => { const r = await act(btn, () => gApi("PUT", "/lfg/shots-channel", body), text); draw(r === undefined ? cur : r); };
+    sel.setAttribute("aria-label", "Screenshots channel");
+    sel.addEventListener("change", () => set(sel, { channelId: sel.value || null }, sel.value ? "Screenshots channel set." : "Screenshots are off: nobody can add new ones."));
+    row.replaceChildren(...[sel, cur.channelId ? null : h("button", { type: "button", class: "btn secondary", onclick: e => set(e.currentTarget, { create: true }, "Channel created.") },
+      icon("plus", 15), "Create a private #bot-screenshots")].filter(Boolean));
+  };
+  gApi("GET", "/lfg/shots-channel").then(draw).catch(e => row.replaceChildren(errorState(e.message)));
+  return box;
+}
+
 async function renderLfgPrefs(card) {
   card.replaceChildren(h("h2", {}, "🧩 Group options"), skeletonLines(3));
   let p;
@@ -4961,6 +4980,7 @@ async function renderLfgPrefs(card) {
     gsOn.el, gsBox,
     h("div", { class: "field", style: "margin-top:10px" }, h("label", {}, "🔗 GS of characters linked to the official armory"), armoryGs,
       h("span", { class: "muted small" }, "Members link their characters in My characters (aion2.plaync.com). The chosen value becomes the GS when they link or press Update; the GS field is then read-only.")),
+    shotsChannelField(),
     h("label", { class: "field-label", style: "margin-top:10px" }, "For members on the site"), mTop.el,
     h("p", { class: "muted small" }, "Members always see the guild roster of their own projects (Member → Guild roster: character, class, server, roles, GS, CP)."),
     h("div", { class: "row", style: "margin-top:8px" }, save, runNow));
@@ -8814,6 +8834,87 @@ function gsAge(c, staleDays = 7, pq = "") {
     icon(stale ? "triangle-alert" : "clock", 13), days === 0 ? "GS updated today" : `GS updated ${days} day${days === 1 ? "" : "s"} ago`, stale ? " — time to update" : "", confirm);
 }
 
+// ----- Screenshots of characters and builds (files live in a private Discord channel) -----
+
+/** Button with the number of screenshots. of = { user?, project, character, build?, title }; my own character: pass `mine`. */
+function shotsButton(count, of, mine = false, max = 0) {
+  if (!count && !mine) return null;
+  const label = `Screenshots of ${of.title}`;
+  return h("button", { type: "button", class: "btn ghost sm shots-btn", title: mine ? `${label}: ${count} of ${max}` : label, "aria-label": `${label}: ${count}`,
+    onclick: e => { e.stopPropagation(); shotsDialog(of, mine); } }, icon("image", 15), String(count));
+}
+const rosterShots = r => shotsButton(r.shots, { user: r.member.id, project: r.project, character: r.character, build: r.buildId, title: r.build ? `${r.character}, ${r.build}` : r.character });
+
+function shotsDialog(of, mine) {
+  const d = dialog();
+  d.classList.remove("qs-dialog", "xwide", "page-dialog", "member-card-dialog");
+  d.classList.add("wide");
+  const query = new URLSearchParams(Object.entries({ project: of.project, build: of.build }).filter(([, v]) => v));
+  const base = `/me/characters/${encodeURIComponent(of.character)}/shots`;
+  const list = new URLSearchParams(query);
+  list.set("character", of.character);
+  if (of.user) list.set("user", of.user);
+  const body = h("div", {}, skeletonLines(3));
+  const status = h("div", { class: "muted small", role: "status" });
+  let data = null, changed = false, busy = false;
+
+  const upload = async files => {
+    if (busy || !data || !data.canUpload) return;
+    const pictures = imageFiles(files);
+    if (!pictures.length) return toast("Only PNG, JPG, GIF and WebP images.", "warn");
+    const free = data.max - data.items.length;
+    if (pictures.length > free) toast(free > 0 ? `Only ${free} more fit${free === 1 ? "s" : ""}: up to ${data.max} screenshots.` : `Up to ${data.max} screenshots — remove one first.`, "warn");
+    busy = true;
+    for (const f of pictures.slice(0, Math.max(0, free))) {
+      status.textContent = `Uploading ${f.name || "screenshot"}…`;
+      try {
+        if (f.size > data.maxMb * 1024 * 1024) throw new Error(`${f.name || "The file"} is larger than ${data.maxMb} MB.`);
+        const res = await fetch(`/api/guilds/${state.guildId}${base}?${query}`, { method: "POST", credentials: "same-origin", body: f,
+          headers: { "X-Panel": "1", "Content-Type": "application/octet-stream" } });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Upload failed (${res.status})`);
+        changed = true;
+      } catch (e) { toast(e.message || String(e), "error"); }
+    }
+    busy = false;
+    status.textContent = "";
+    await load();
+  };
+  const onPaste = e => { const files = imageFiles(e.clipboardData && e.clipboardData.files); if (files.length) { e.preventDefault(); upload(files); } };
+  if (mine) document.addEventListener("paste", onPaste);
+  d.onclose = () => { d.classList.remove("wide"); document.removeEventListener("paste", onPaste); if (changed) refresh(); };
+
+  const dropZone = () => {
+    const input = h("input", { type: "file", multiple: true, accept: "image/png,image/jpeg,image/gif,image/webp", style: "display:none" });
+    input.addEventListener("change", () => upload(input.files));
+    const zone = h("div", { class: "media-drop" }, icon("upload", 22),
+      h("div", {}, h("b", {}, "Drop a screenshot here"), " · paste it with Ctrl+V · or ", h("button", { type: "button", class: "btn secondary sm", onclick: () => input.click() }, "Choose a file")),
+      h("div", { class: "small" }, `PNG, JPG, GIF, WebP up to ${data.maxMb} MB · ${data.items.length} of ${data.max}`), input);
+    zone.addEventListener("dragover", e => { e.preventDefault(); zone.classList.add("over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+    zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("over"); upload(e.dataTransfer.files); });
+    return zone;
+  };
+  const card = (s, i) => h("div", { class: "shot" },
+    s.url ? h("a", { href: s.url, target: "_blank", rel: "noopener", title: "Open full size" }, h("img", { src: s.url, alt: `Screenshot ${i + 1} of ${of.title}` }))
+      : h("div", { class: "shot-lost" }, icon("image", 22), "Not available", h("span", { class: "small" }, "The message in Discord was deleted, or Discord isn't answering.")),
+    h("div", { class: "shot-foot" }, h("span", { class: "small" }, new Date(s.at).toLocaleDateString()),
+      mine ? h("button", { type: "button", class: "btn ghost icon-only sm", title: "Remove screenshot", "aria-label": `Remove screenshot ${i + 1}`, onclick: async e => {
+        if (await act(e.currentTarget, () => gApi("DELETE", `${base}/${s.id}?${query}`), "Screenshot removed.") !== undefined) { changed = true; await load(); }
+      } }, icon("trash-2", 15)) : null));
+  const draw = () => body.replaceChildren(...[
+    data.items.length ? h("div", { class: "shots-grid" }, data.items.map(card)) : emptyState("image", "No screenshots yet", mine ? "" : "They were removed."),
+    mine && !data.canUpload ? h("div", { class: "warn-text small" }, "Uploading is off until an admin chooses the screenshots channel (LFG → General → Settings).") : null,
+    mine && data.canUpload && data.items.length < data.max ? dropZone() : null,
+    mine ? h("div", { class: "small shots-note" }, "Everyone with access to this project sees them.") : null, status].filter(Boolean));
+  const load = async () => {
+    try { data = await gApi("GET", `/me/shots?${list}`); draw(); } catch (e) { body.replaceChildren(errorState(e.message)); }
+  };
+  d.replaceChildren(h("h2", {}, `Screenshots: ${of.title}`), body,
+    h("div", { class: "actions" }, h("button", { class: "btn secondary", onclick: () => d.close() }, "Close")));
+  d.showModal();
+  load();
+}
+
 /** Builds of a character (projects with builds): list with edit / remove and the Add button. */
 function buildsBox(c, data, pq) {
   const base = `/me/characters/${encodeURIComponent(c.name)}/builds`;
@@ -8824,6 +8925,7 @@ function buildsBox(c, data, pq) {
     const row = h("div", { class: "build-row" }, h("span", { class: "build-icons" }, pair(b)),
       h("div", { class: "grow" }, h("b", {}, b.name || names(b)), b.name ? h("div", { class: "muted small" }, names(b)) : null),
       b.gs != null ? h("span", { class: "gs", title: b.gsUpdated ? `Updated ${new Date(b.gsUpdated).toLocaleDateString()}` : null }, `GS ${b.gs}`) : h("span", { class: "muted small" }, "no GS"),
+      shotsButton(b.shots, { project: data.project, character: c.name, build: b.id, title: `${c.name}, ${b.label}` }, true, data.maxShots),
       h("button", { type: "button", class: "btn ghost icon-only sm", title: "Edit build", "aria-label": `Edit build ${b.label}`, onclick: () => buildDialog(c, data, pq, b) }, icon("pencil", 15)),
       h("button", { type: "button", class: "btn ghost icon-only sm", title: "Remove build", "aria-label": `Remove build ${b.label}`,
         onclick: () => removeWithUndo(row, `${b.label} removed.`, () => gApi("DELETE", `${base}/${b.id}${pq}`), refresh) }, icon("trash-2", 15)));
@@ -8963,7 +9065,8 @@ async function pageChars(main) {
         h("div", { class: "field" }, h("label", {}, "Faction"), realm.race),
         h("div", { class: "field" }, h("label", {}, "Server"), realm.server)) : null,
       h("div", { class: "field" }, h("label", {}, "Personal note — only you see it"), note),
-      h("div", { class: "char-actions" }, save, h("span", { class: "spacer" }), rm)));
+      h("div", { class: "char-actions" }, save, h("span", { class: "spacer" }),
+        data.hasBuilds ? null : shotsButton(c.shots, { project: data.project, character: c.name, title: c.name }, true, data.maxShots), rm)));
   });
 
   // Add a character
@@ -10594,6 +10697,7 @@ const HELP = {
         "📋 **Invite to group** — ready `/invite Name` commands; 🏰 **Invite to dungeon** — just the names.",
         "**Templates** (admin): activity + slots + requirements, picked in one click in /lfg and on the site.",
         "**Projects (games)**: each has its own characters, activities, classes, templates, panels and statistics; a project's groups and characters need its role. **Characters have builds** (in Edit): one character with several builds of two classes.",
+        "**Screenshots**: up to 3 per character (per build in projects with builds), added in My characters and seen by everyone with access to the project. They need a private channel: LFG → ⚙️ General → Settings.",
         "**Classes**: the admin picks which roles are classes and their icons (emoji, server emoji or the role's own icon) — only the icon is shown after the name.",
         "**Duplicate posts**: every new group is also posted in channels set by the admin (text channels or the chat of a voice channel); admins can add more after publishing. Copies stay in sync and are deleted with the group.",
         "**Requirements**: a required role and/or minimum character **GS** — others go to the reserve.",
@@ -11150,7 +11254,7 @@ async function guildRoster(holder) {
       "The group-role filter uses the class (LFG → Classes: DD / Tank / Sup). GS older than 14 days is marked ⏳."),
       rows.length ? rosterTable(rows, d.characters.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
-        ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
+        ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory), rosterShots(r))],
         ["Class", r => rosterClassNames(r), rosterClassCell],
         ["Server", r => r.server || "", r => r.server ? serverChip(r.server, r.race) : h("span", { class: "muted" }, "—")],
         ["Legion", r => (r.armory && r.armory.legion) || "", r => r.armory && r.armory.legion ? h("span", { class: "chip legion" }, icon("shield", 12), r.armory.legion) : h("span", { class: "muted" }, "—")],
@@ -11311,7 +11415,7 @@ function memberRoster(holder, guild) {
     body.replaceChildren(h("p", { class: "muted small" }, `${rosterCount(rows)}. Find a tank or a healer for your group.`),
       rows.length ? rosterTable(rows, list.filter(c => !project.value || c.project === project.value), [
         ["Member", r => r.member.name, r => member(r.member)],
-        ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory))],
+        ["Character", r => r.character, r => h("span", { class: "row", style: "gap:6px;flex-wrap:nowrap" }, h("b", {}, r.character), armoryLink(r.armory), rosterShots(r))],
         ["Class", r => rosterClassNames(r), rosterClassCell],
         ["Server", r => r.server || "", r => r.server ? serverChip(r.server, r.race) : h("span", { class: "muted" }, "—")],
         ["Legion", r => (r.armory && r.armory.legion) || "", r => r.armory && r.armory.legion ? h("span", { class: "chip legion" }, icon("shield", 12), r.armory.legion) : h("span", { class: "muted" }, "—")],

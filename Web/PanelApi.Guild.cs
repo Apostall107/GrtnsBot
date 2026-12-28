@@ -168,6 +168,8 @@ public static partial class PanelApi
                         classRole2 = c.Info?.Build is { } b2 ? Role(guild, b2.ClassRoleId2) : null,
                         classIcon2 = c.Info?.Build is { } b3 ? projects.ClassIcon(guildId, guild.GetRole(b3.ClassRoleId2), projectKey) : null,
                         build = c.Info?.Build is { } b ? LfgSignupService.BuildLabel(guild, b) : null,
+                        buildId = c.Info?.Build?.Id,
+                        shots = c.Info?.ShotCount ?? 0,
                         slotRoles,
                         gs = c.Info?.Gs,
                         armory = ArmoryDto(c.Info?.Armory),

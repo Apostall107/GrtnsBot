@@ -3344,3 +3344,12 @@ a.menu-item.board-ship { text-decoration: none; color: inherit; }
 .build-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, .03); }
 .build-row .grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .build-icons { flex: none; min-width: 38px; }
+
+/* Screenshots of characters and builds */
+.shots-btn { gap: 4px; flex: none; font-variant-numeric: tabular-nums; }
+.shots-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px; margin-bottom: 12px; }
+.shot { border: 1px solid var(--border); border-radius: 10px; padding: 6px; background: rgba(255, 255, 255, .02); }
+.shot img { display: block; width: 100%; height: 240px; object-fit: contain; border-radius: 6px; background: rgba(0, 0, 0, .25); }
+.shot-lost { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 240px; padding: 12px; text-align: center; color: var(--text-secondary); }
+.shot-foot { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding: 4px 4px 0; color: var(--text-secondary); }
+.shots-note { margin-top: 8px; color: var(--text-secondary); }

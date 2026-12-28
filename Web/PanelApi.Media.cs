@@ -1,4 +1,3 @@
-using Discord;
 using Discord.WebSocket;
 using LfgBot.Services;
 using Microsoft.AspNetCore.Builder;
@@ -47,25 +46,9 @@ public static partial class PanelApi
             ulong? id;
             if (body.Create)
             {
-                try
-                {
-                    var created = await guild.CreateTextChannelAsync("bot-media", c =>
-                    {
-                        c.Topic = "Images and GIFs for the bot's posts (media library). Don't post anything else here.";
-                        c.PermissionOverwrites = new List<Overwrite>
-                        {
-                            new(guild.EveryoneRole.Id, PermissionTarget.Role, new OverwritePermissions(viewChannel: PermValue.Deny)),
-                            new(guild.CurrentUser.Id, PermissionTarget.User, new OverwritePermissions(viewChannel: PermValue.Allow,
-                                sendMessages: PermValue.Allow, attachFiles: PermValue.Allow, readMessageHistory: PermValue.Allow,
-                                manageMessages: PermValue.Allow))
-                        };
-                    });
-                    id = created.Id;
-                }
-                catch (Discord.Net.HttpException)
-                {
+                if (await CreatePrivateChannelAsync(guild, "bot-media", "Images and GIFs for the bot's posts (media library). Don't post anything else here.") is not { } created)
                     return Error("I can't create channels — give the bot Manage Channels, or choose an existing channel.");
-                }
+                id = created.Id;
             }
             else
             {

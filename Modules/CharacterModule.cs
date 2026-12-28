@@ -12,7 +12,7 @@ namespace LfgBot.Modules;
 /// </summary>
 [Group("character", "Saved characters for group signups")]
 [RequireContext(ContextType.Guild)]
-public sealed class CharacterModule(CharacterStore store, LfgProfileService profiles, LfgProjectStore projects, AuditLog audit)
+public sealed class CharacterModule(CharacterStore store, LfgProfileService profiles, LfgProjectStore projects, AuditLog audit, ScreenshotService shots)
     : InteractionModuleBase<SocketInteractionContext>
 {
     [SlashCommand("list", "Show my saved characters (all projects)")]
@@ -159,8 +159,10 @@ public sealed class CharacterModule(CharacterStore store, LfgProfileService prof
         [Summary("project", "Game / project (empty = default)"), Autocomplete(typeof(ProjectAutocomplete))] string? project = null)
     {
         if (await ScopeAsync(project) is not { } scope) return;
+        var pictures = store.GetInfo(Context.Guild.Id, Context.User.Id, name, scope.Value)?.AllShots ?? [];
         var removed = store.Remove(Context.Guild.Id, Context.User.Id, name, scope.Value);
         await RespondAsync(removed ? T("char.removed", ("name", Format.Sanitize(name))) : T("char.notFound"), ephemeral: true);
+        if (removed) await shots.DeleteFilesAsync(Context.Guild.Id, pictures);
     }
 
     /// <summary>Проект из опции → ключ хранения. null — ответ с ошибкой уже отправлен (нет такого проекта или нет его роли).</summary>
